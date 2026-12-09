@@ -3,7 +3,7 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { ApiStatus } from "@/components/api-status";
-import { CircuitPositionComparison, CircuitPositionPoint, Comparison, DriverComparison, DriverOption, LapOptionsResponse, MeetingOption, SessionsResponse, TelemetryPoint, formatLapTime } from "@/lib/comparison";
+import { CircuitPositionComparison, CircuitPositionPoint, Comparison, DriverComparison, DriverOption, EstimatedDistanceComparison, EstimatedDistancePoint, LapOptionsResponse, MeetingOption, SessionsResponse, TelemetryPoint, formatLapTime } from "@/lib/comparison";
 
 type ApiFailure = { detail?: { code?: string; message?: string } };
 type SpeedTelemetryPoint = TelemetryPoint & { speed_kph: number };
@@ -317,6 +317,122 @@ function CircuitPositionGraph({ comparison, targetElapsed, onTargetElapsedChange
   </section>;
 }
 
+type DistancePlotLayout = {
+  x: (value: number) => number;
+  y: (value: number) => number;
+  width: number;
+  height: number;
+  margins: { top: number; right: number; bottom: number; left: number };
+  yMax: number;
+  paths: [string[], string[]];
+};
+
+function makeDistancePlotLayout(data: EstimatedDistanceComparison): DistancePlotLayout | null {
+  if (!data.shared_range_m) return null;
+  const points = data.segments.flatMap((segment) => segment.points);
+  if (!points.length) return null;
+  const width = 1000;
+  const height = 360;
+  const margins = { top: 20, right: 28, bottom: 48, left: 58 };
+  const chartWidth = width - margins.left - margins.right;
+  const chartHeight = height - margins.top - margins.bottom;
+  const [minDistance, maxDistance] = data.shared_range_m;
+  if (!Number.isFinite(minDistance) || !Number.isFinite(maxDistance) || maxDistance <= minDistance) return null;
+  const maxSpeed = Math.max(100, ...points.flatMap((point) => [point.driver_a_speed_kph, point.driver_b_speed_kph]));
+  const yMax = Math.ceil(maxSpeed / 50) * 50;
+  const x = (value: number) => margins.left + ((value - minDistance) / (maxDistance - minDistance)) * chartWidth;
+  const y = (value: number) => margins.top + chartHeight - (value / yMax) * chartHeight;
+  const paths = [0, 1].map((driverIndex) => data.segments.map((segment) => segment.points.map((point, index) => {
+    const speed = driverIndex === 0 ? point.driver_a_speed_kph : point.driver_b_speed_kph;
+    return `${index === 0 ? "M" : "L"}${x(point.distance_m).toFixed(2)},${y(speed).toFixed(2)}`;
+  }).join(" "))) as [string[], string[]];
+  return { x, y, width, height, margins, yMax, paths };
+}
+
+function EstimatedDistanceGraph({ comparison, targetDistanceM, onTargetDistanceChange }: {
+  comparison: Comparison;
+  targetDistanceM: number | null;
+  onTargetDistanceChange: (distance: number) => void;
+}) {
+  const data = comparison.estimated_distance_comparison;
+  const layout = useMemo(() => data ? makeDistancePlotLayout(data) : null, [data]);
+  const range = data?.shared_range_m ?? null;
+  const sliderDisabled = !data || data.status === "unavailable" || !layout || !range;
+  const selectedDistance = range ? Math.max(range[0], Math.min(range[1], targetDistanceM ?? range[0])) : null;
+  const allPoints = data?.segments.flatMap((segment) => segment.points) ?? [];
+  const selected: EstimatedDistancePoint | null = selectedDistance === null ? null : allPoints.reduce<EstimatedDistancePoint | null>(
+    (nearest, point) => !nearest || Math.abs(point.distance_m - selectedDistance) < Math.abs(nearest.distance_m - selectedDistance) ? point : nearest,
+    null,
+  );
+  // The slider uses the returned grid spacing; only show a readout for a real
+  // returned grid point. Do not snap an unsupported gap to a nearby sample.
+  const exactSelection = selected && selectedDistance !== null && Math.abs(selected.distance_m - selectedDistance) <= 1e-7 ? selected : null;
+  const colors = ["#c6f36a", "#8eb9ff"];
+  const speedForDriver = (driverIndex: number) => exactSelection
+    ? driverIndex === 0 ? exactSelection.driver_a_speed_kph : exactSelection.driver_b_speed_kph
+    : null;
+  const shownDistance = exactSelection?.distance_m ?? selectedDistance;
+  const fmtSpeed = (speed: number | null) => speed === null ? "—" : `${speed.toFixed(1)} km/h`;
+  const statusText = data?.status === "available" ? "CONTINUOUS SHARED COVERAGE" : data?.status === "partial" ? "PARTIAL SHARED COVERAGE" : "DISTANCE COMPARISON UNAVAILABLE";
+  const unsupportedReason = data?.unavailable_reason ?? "The selected laps do not have a shared, continuously supported estimated-distance range.";
+
+  return <section className="distance-panel" aria-labelledby="estimated-distance-title">
+    <div className="panel-heading">
+      <div><span className="field-label">DERIVED TELEMETRY</span><h2 id="estimated-distance-title">Speed vs Estimated Distance</h2></div>
+      <span className="unit-label">METRES · KM/H</span>
+    </div>
+    {sliderDisabled ? <div className="distance-unavailable" role="status">
+      <strong>{statusText}</strong>
+      <span>{unsupportedReason}</span>
+    </div> : <>
+      <div className="distance-heading-meta">
+        <span>{statusText}</span>
+        <strong>{(range![0] / 1000).toFixed(2)}–{(range![1] / 1000).toFixed(2)} km shared support</strong>
+      </div>
+      <div className="distance-legend"><span><i className="legend-lime" />{comparison.driver_a.acronym}</span><span><i className="legend-blue" />{comparison.driver_b.acronym}</span></div>
+      <div className="distance-chart-wrap">
+        <svg className="distance-svg" viewBox={`0 0 ${layout!.width} ${layout!.height}`} role="img" aria-label={`Speed against estimated distance from lap start for ${comparison.driver_a.acronym} and ${comparison.driver_b.acronym}. Physical circuit distance is unverified.`}>
+          {Array.from({ length: 5 }, (_, index) => (layout!.yMax * index) / 4).map((tick, index) => {
+            const chartWidth = layout!.width - layout!.margins.left - layout!.margins.right;
+            return <g key={`speed-${tick}`}>
+              <line x1={layout!.margins.left} x2={layout!.width - layout!.margins.right} y1={layout!.y(tick)} y2={layout!.y(tick)} className="chart-grid" />
+              <text x={layout!.margins.left - 12} y={layout!.y(tick) + 4} className="chart-tick distance-y-tick" textAnchor="end">{Math.round(tick)}</text>
+              {index === 4 && <text x={layout!.margins.left + chartWidth / 2} y={layout!.height - 8} className="chart-axis" textAnchor="middle">Estimated distance from reported lap start (m)</text>}
+            </g>;
+          })}
+          {[0, 1, 2, 3, 4].map((index) => {
+            const distance = range![0] + ((range![1] - range![0]) * index) / 4;
+            return <g key={`distance-${index}`}>
+              <line x1={layout!.x(distance)} x2={layout!.x(distance)} y1={layout!.margins.top} y2={layout!.height - layout!.margins.bottom} className="chart-grid vertical" />
+              <text x={layout!.x(distance)} y={layout!.height - layout!.margins.bottom + 22} className="chart-tick" textAnchor="middle">{Math.round(distance)}</text>
+            </g>;
+          })}
+          {layout!.paths.map((driverPaths, driverIndex) => <g key={driverIndex}>
+            {driverPaths.map((path, index) => <path key={`path-${index}`} d={path} className="distance-path" stroke={colors[driverIndex]} />)}
+          </g>)}
+          {exactSelection && <g aria-hidden="true">
+            <line x1={layout!.x(exactSelection.distance_m)} x2={layout!.x(exactSelection.distance_m)} y1={layout!.margins.top} y2={layout!.height - layout!.margins.bottom} className="hover-line" />
+            <circle cx={layout!.x(exactSelection.distance_m)} cy={layout!.y(exactSelection.driver_a_speed_kph)} r="5" fill={colors[0]} stroke="#101211" strokeWidth="2" />
+            <circle cx={layout!.x(exactSelection.distance_m)} cy={layout!.y(exactSelection.driver_b_speed_kph)} r="5" fill={colors[1]} stroke="#101211" strokeWidth="2" />
+          </g>}
+          <text transform={`translate(17 ${layout!.margins.top + (layout!.height - layout!.margins.top - layout!.margins.bottom) / 2}) rotate(-90)`} className="chart-axis" textAnchor="middle">Speed (km/h)</text>
+        </svg>
+      </div>
+      <label className="scrubber-label" htmlFor="estimated-distance-scrubber">Inspect estimated distance <span>{shownDistance === null ? "—" : `${shownDistance.toFixed(0)} m`}</span></label>
+      <input id="estimated-distance-scrubber" className="chart-scrubber" type="range" min={range![0]} max={range![1]} step={data!.grid_spacing_m} value={selectedDistance ?? range![0]} aria-label="Inspect both drivers' speeds at estimated distance from lap start" onChange={(event) => onTargetDistanceChange(Number(event.target.value))} />
+      <div className="distance-readouts" aria-live="polite">
+        {[comparison.driver_a.acronym, comparison.driver_b.acronym].map((acronym, index) => <div className={`distance-readout ${index === 0 ? "distance-lime" : "distance-blue"}`} key={acronym}>
+          <strong>{acronym}</strong><span>{fmtSpeed(speedForDriver(index))}</span>
+        </div>)}
+        <div className="distance-delta-readout"><span className="field-label">{comparison.driver_b.acronym} − {comparison.driver_a.acronym}</span><strong>{exactSelection ? `${exactSelection.driver_b_minus_driver_a_kph > 0 ? "+" : ""}${exactSelection.driver_b_minus_driver_a_kph.toFixed(1)} km/h` : "—"}</strong></div>
+      </div>
+      <p className="distance-coverage-note">Shared supported range: {range![0].toFixed(0)}–{range![1].toFixed(0)} m at {data!.grid_spacing_m.toFixed(0)} m reporting intervals. {data!.status === "partial" ? "Later samples after a gap are not plotted because their cumulative lap-start offset is unknown." : "Both traces are continuous over the returned shared range."}</p>
+    </>}
+    <p className="distance-disclaimer">Estimated distance is trapezoidal integration of recorded speed from each provider-reported lap start. Boundary extensions are modeled separately; no synthetic speed samples are plotted. Physical distance and exact same-position alignment are unverified.</p>
+    {data?.warnings.map((warning, index) => <p className="distance-warning" role="status" key={index}>{warning}</p>)}
+  </section>;
+}
+
 function Metric({ driver, tone }: { driver: DriverComparison; tone: "lime" | "blue" }) {
   const summary = driver.speed_summary;
   const kph = (value: number | null) => value === null ? "—" : `${value.toFixed(0)} km/h`;
@@ -352,6 +468,7 @@ export function ComparisonWorkspace() {
   const [comparison, setComparison] = useState<Comparison | null>(null);
   const [targetElapsed, setTargetElapsed] = useState<number | null>(null);
   const [circuitTargetElapsed, setCircuitTargetElapsed] = useState<number | null>(null);
+  const [distanceTargetM, setDistanceTargetM] = useState<number | null>(null);
   const [state, setState] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [error, setError] = useState<{ message: string; code?: string; retry?: string } | null>(null);
   const compareAbort = useRef<AbortController | null>(null);
@@ -370,6 +487,7 @@ export function ComparisonWorkspace() {
     setComparison(null);
     setTargetElapsed(null);
     setCircuitTargetElapsed(null);
+    setDistanceTargetM(null);
     setError(null);
     setState("idle");
   }, []);
@@ -510,6 +628,7 @@ export function ComparisonWorkspace() {
     setComparison(null);
     setTargetElapsed(null);
     setCircuitTargetElapsed(null);
+    setDistanceTargetM(null);
     setError(null);
     setState("loading");
     const query = new URLSearchParams({ session_key: sessionKey, driver_a: driverA, driver_b: driverB });
@@ -544,6 +663,7 @@ export function ComparisonWorkspace() {
         throw new Error("The API response did not match the current session and driver selection.");
       }
       setComparison(result);
+      setDistanceTargetM(result.estimated_distance_comparison?.shared_range_m?.[0] ?? null);
       setState("ready");
     } catch (cause) {
       if (controller.signal.aborted) return;
@@ -627,7 +747,8 @@ export function ComparisonWorkspace() {
         </section>
         <section className="chart-panel"><div className="panel-heading"><div><span className="field-label">TELEMETRY OVERLAY</span><h2>Speed trace</h2></div><span className="unit-label">KM/H</span></div><div className="chart-legend"><span><i className="legend-lime" />{comparison.driver_a.acronym} <small>{comparison.driver_a.telemetry.length} samples</small></span><span><i className="legend-blue" />{comparison.driver_b.acronym} <small>{comparison.driver_b.telemetry.length} samples</small></span></div><SpeedChart comparison={comparison} targetElapsed={targetElapsed} onTargetElapsedChange={setTargetElapsed} /><p className="chart-note">Horizontal axis is elapsed time from the first returned sample in each trace. Equal elapsed times do not indicate equal track positions.</p></section>
         <CircuitPositionGraph comparison={comparison} targetElapsed={circuitTargetElapsed} onTargetElapsedChange={setCircuitTargetElapsed} />
-        <div className="disclosure"><span>DATA QUALIFICATION</span><p>These are selected candidate laps under TRACE’s documented timed, complete-sector, non-pit-out policy. OpenF1 does not establish official lap validity or personal-best status. Distance-aligned speed comparison is unavailable; the circuit-position view uses approximate recorded X/Y paths with unknown units.</p><small>Response assembled {new Date(comparison.provenance.fetched_at).toLocaleString()} · OpenF1 does not provide source freshness.</small></div>
+        <EstimatedDistanceGraph comparison={comparison} targetDistanceM={distanceTargetM} onTargetDistanceChange={setDistanceTargetM} />
+        <div className="disclosure"><span>DATA QUALIFICATION</span><p>These are selected candidate laps under TRACE’s documented timed, complete-sector, non-pit-out policy. OpenF1 does not establish official lap validity or personal-best status. The circuit-position view uses approximate recorded X/Y paths with unknown units. The distance view uses an estimated speed-integrated coordinate and does not establish exact physical circuit position.</p><small>Response assembled {new Date(comparison.provenance.fetched_at).toLocaleString()} · OpenF1 does not provide source freshness.</small></div>
       </div>}
     </section>
     <footer className="app-footer"><span>TRACE / HISTORICAL ANALYSIS</span><span>MEASURED BY DATA. QUALIFIED BY EVIDENCE.</span></footer>

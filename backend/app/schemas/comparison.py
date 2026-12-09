@@ -84,6 +84,61 @@ class CircuitPositionComparison(BaseModel):
     warnings: list[str] = Field(default_factory=list)
 
 
+class EstimatedDistancePoint(BaseModel):
+    distance_m: float
+    driver_a_speed_kph: float
+    driver_b_speed_kph: float
+    driver_b_minus_driver_a_kph: float
+
+
+class EstimatedDistanceSegment(BaseModel):
+    start_distance_m: float
+    end_distance_m: float
+    points: list[EstimatedDistancePoint]
+
+
+class DistanceDriverCoverage(BaseModel):
+    status: Literal["available", "partial", "unavailable"]
+    unavailable_reason: str | None = None
+    raw_sample_count: int
+    valid_speed_sample_count: int
+    invalid_speed_count: int
+    invalid_timestamp_count: int
+    duplicate_timestamp_count: int
+    duplicate_timestamp_group_count: int
+    reordered_record_count: int
+    excluded_gap_count: int
+    excluded_gap_seconds: float
+    zero_distance_interval_count: int
+    initial_boundary_extension_seconds: float | None
+    initial_boundary_extension_metres: float | None
+    final_boundary_extension_seconds: float | None
+    final_boundary_extension_metres: float | None
+    first_observed_distance_m: float | None
+    last_observed_distance_m: float | None
+    supported_distance_range_m: tuple[float, float] | None
+    estimated_lap_end_distance_m: float | None
+    segment_count: int
+    later_samples_unknown_cumulative_offset_count: int
+    warnings: list[str] = Field(default_factory=list)
+
+
+class EstimatedDistanceComparison(BaseModel):
+    status: Literal["available", "partial", "unavailable"]
+    method: Literal["trapezoidal_speed_time"] = "trapezoidal_speed_time"
+    coordinate_reference: Literal["openf1_reported_lap_date_start"] = "openf1_reported_lap_date_start"
+    distance_unit: Literal["m"] = "m"
+    physical_distance_verified: Literal[False] = False
+    maximum_gap_seconds: float
+    grid_spacing_m: float
+    shared_range_m: tuple[float, float] | None
+    driver_a_coverage: DistanceDriverCoverage
+    driver_b_coverage: DistanceDriverCoverage
+    segments: list[EstimatedDistanceSegment] = Field(default_factory=list)
+    unavailable_reason: str | None = None
+    warnings: list[str] = Field(default_factory=list)
+
+
 class LapTimeComparison(BaseModel):
     convention: Literal["driver_b_minus_driver_a"] = "driver_b_minus_driver_a"
     delta_seconds: float
@@ -124,3 +179,4 @@ class ComparisonResponse(BaseModel):
     provenance: DataProvenanceSummary
     warnings: list[str]
     circuit_position: CircuitPositionComparison | None = None
+    estimated_distance_comparison: EstimatedDistanceComparison | None = None

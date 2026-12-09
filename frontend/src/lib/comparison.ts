@@ -34,6 +34,61 @@ export type CircuitPositionComparison = {
   warnings: string[];
 };
 
+export type EstimatedDistancePoint = {
+  distance_m: number;
+  driver_a_speed_kph: number;
+  driver_b_speed_kph: number;
+  driver_b_minus_driver_a_kph: number;
+};
+
+export type EstimatedDistanceSegment = {
+  start_distance_m: number;
+  end_distance_m: number;
+  points: EstimatedDistancePoint[];
+};
+
+export type DistanceDriverCoverage = {
+  status: "available" | "partial" | "unavailable";
+  unavailable_reason: string | null;
+  raw_sample_count: number;
+  valid_speed_sample_count: number;
+  invalid_speed_count: number;
+  invalid_timestamp_count: number;
+  duplicate_timestamp_count: number;
+  duplicate_timestamp_group_count: number;
+  reordered_record_count: number;
+  excluded_gap_count: number;
+  excluded_gap_seconds: number;
+  zero_distance_interval_count: number;
+  initial_boundary_extension_seconds: number | null;
+  initial_boundary_extension_metres: number | null;
+  final_boundary_extension_seconds: number | null;
+  final_boundary_extension_metres: number | null;
+  first_observed_distance_m: number | null;
+  last_observed_distance_m: number | null;
+  supported_distance_range_m: [number, number] | null;
+  estimated_lap_end_distance_m: number | null;
+  segment_count: number;
+  later_samples_unknown_cumulative_offset_count: number;
+  warnings: string[];
+};
+
+export type EstimatedDistanceComparison = {
+  status: "available" | "partial" | "unavailable";
+  method: "trapezoidal_speed_time";
+  coordinate_reference: "openf1_reported_lap_date_start";
+  distance_unit: "m";
+  physical_distance_verified: false;
+  maximum_gap_seconds: number;
+  grid_spacing_m: number;
+  shared_range_m: [number, number] | null;
+  driver_a_coverage: DistanceDriverCoverage;
+  driver_b_coverage: DistanceDriverCoverage;
+  segments: EstimatedDistanceSegment[];
+  unavailable_reason: string | null;
+  warnings: string[];
+};
+
 export type DriverComparison = {
   acronym: string;
   full_name: string | null;
@@ -101,6 +156,7 @@ export type Comparison = {
   warnings: string[];
   // Optional so older API payloads and clients remain compatible.
   circuit_position?: CircuitPositionComparison | null;
+  estimated_distance_comparison?: EstimatedDistanceComparison | null;
 };
 
 export type SessionOption = {

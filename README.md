@@ -37,11 +37,12 @@ TRACE means **Telemetry & Race Analysis for Competitive Engineering**. It is a h
 - View recorded lap times, sector times when available, and the signed lap-time difference.
 - Explore each driver's speed trace against elapsed time and inspect nearby timestamped telemetry samples.
 - View a circuit-position graph reconstructed from the two selected laps' OpenF1 location samples; the existing elapsed-time scrubber updates both recorded-position markers.
+- Compare speed against **estimated distance from lap start**, with a separate distance scrubber, shared-coverage display, and Driver B-minus-Driver A speed readout.
 - Inspect available speed, throttle, brake, gear, and RPM values, with missing readings shown as unavailable.
 - Read plain-language explanations of the lap-time difference and the largest observed nearby speed difference.
 - See loading, empty, unavailable-data, provider-error, and rate-limit states where applicable.
 
-TRACE's candidate-lap rules do not verify official lap validity or personal-best status. The velocity chart uses elapsed time, not circuit distance; similar elapsed times do not mean the cars were at the same track position. The position graph draws the approximate recorded X/Y paths supplied by OpenF1, not an official circuit outline. Coordinate units and lateral tyre placement are unavailable. Position markers use the nearest sample within a bounded time tolerance, and gaps in the recorded path are left disconnected.
+TRACE's candidate-lap rules do not verify official lap validity or personal-best status. The velocity chart uses elapsed time, not circuit distance; similar elapsed times do not mean the cars were at the same track position. The position graph draws the approximate recorded X/Y paths supplied by OpenF1, not an official circuit outline. Coordinate units and lateral tyre placement are unavailable. Position markers use the nearest sample within a bounded time tolerance, and gaps in the recorded path are left disconnected. DAT estimates distance by integrating speed; it is not independently verified physical distance or exact circuit-position alignment.
 
 ## Live deployment and architecture
 
@@ -174,7 +175,7 @@ TRACE's automatic candidate policy selects the shortest returned lap that has a 
 
 The signed lap-time delta is **Driver B minus Driver A**. A negative value means Driver B's selected recorded lap is shorter; a positive value means Driver A's is shorter; zero means their recorded times are equal.
 
-Telemetry samples retain provider timestamps. Each trace's elapsed-time origin is its own first returned sample. TRACE plots speed over elapsed time and compares nearest speed-valid samples only within the shared elapsed-time range and within a 0.150-second separation threshold. It does not interpolate or align readings by sample row. Because circuit distance is not calibrated, the chart and speed-gap insight do not represent matching track positions and cannot identify a specific corner or explain why a time or speed difference occurred.
+Telemetry samples retain provider timestamps. Each trace's elapsed-time origin is its own first returned sample. The velocity-time chart and its nearest-sample speed-gap insight use elapsed time only, with a 0.150-second separation threshold; they do not align readings by sample row or circuit position. A separate DAT panel integrates each driver's recorded speed using the trapezoidal rule from that lap's provider-reported start time. It allows only boundary extensions of at most 0.50 seconds, splits at invalid or ambiguous samples and gaps over 0.50 seconds, and aligns speeds on a shared 25-metre reporting grid only where both traces have valid bracketing samples. It does not extrapolate or assign later segments an unknown cumulative offset. The grid is an interpolation interval, not measurement resolution. The resulting coordinate is estimated distance from lap start: there is no independent physical-distance calibration, so equal estimated distances do not prove equal circuit positions. Neither elapsed-time nor estimated-distance differences identify a specific corner or establish why a speed or lap-time difference occurred. The velocity-time and circuit-position scrubbers remain independent of the DAT distance scrubber.
 
 OpenF1 does not provide source-freshness information in the comparison response. The UI reports retrieval time, but that is not the provider's measurement timestamp. Detailed live and offline evidence, including the known 2024 British GP qualifying example and the location-path validation, is preserved in the [data-validation record](docs/data-validation.md).
 
@@ -206,7 +207,7 @@ TRACE is publicly accessible at the live demo link above. Its current workflow s
 
 Possible future work, not implemented in the current app:
 
-- Establish and validate a circuit-distance coordinate before offering distance-aligned traces.
+- Seek an independent reference to assess the physical accuracy of the estimated-distance coordinate.
 - Explore cumulative time-delta analysis with explicit alignment assumptions.
 - Expand historical insights only where the source data supports them.
 

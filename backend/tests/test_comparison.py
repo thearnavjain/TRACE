@@ -126,6 +126,9 @@ def test_comparison_uses_metadata_candidate_policy_telemetry_and_delta_schema():
     assert body["circuit_position"]["status"] == "unavailable"
     assert body["circuit_position"]["coordinate_unit"] is None
     assert body["circuit_position"]["driver_a"]["samples"] == []
+    assert body["estimated_distance_comparison"]["status"] == "unavailable"
+    assert body["estimated_distance_comparison"]["driver_a_coverage"]["raw_sample_count"] == 2
+    assert body["estimated_distance_comparison"]["maximum_gap_seconds"] == 0.5
 
 
 def test_comparison_returns_recorded_positions_on_the_velocity_trace_time_origin():
@@ -182,6 +185,43 @@ def test_location_provider_failure_does_not_fail_existing_comparison():
     assert result.driver_a.telemetry
     assert result.circuit_position.status == "unavailable"
     assert result.circuit_position.driver_a.unavailable_reason == "OpenF1 location data was unavailable (HTTP 429)."
+
+
+def test_distance_calculation_failure_does_not_suppress_existing_comparison(monkeypatch):
+    import app.services.comparison as comparison_service
+
+    def fail_distance(*args, **kwargs):
+        raise ArithmeticError("derived calculation failed")
+
+    monkeypatch.setattr(comparison_service, "integrate_distance_trace", fail_distance)
+    provider = FakeProvider()
+    app.dependency_overrides[get_provider] = lambda: provider
+    try:
+        response = TestClient(app).get("/api/compare", params={
+            "session_key": 9554, "driver_a": "VER", "driver_b": "NOR",
+        })
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["estimated_distance_comparison"]["status"] == "unavailable"
+    assert body["driver_a"]["telemetry"][0]["speed_kph"] == 250
+    assert body["driver_b"]["telemetry"][0]["speed_kph"] == 250
+    assert body["lap_time_comparison"]["delta_seconds"] == pytest.approx(-0.173)
+    assert provider.windows == [1, 4]
+    assert len(provider.location_windows) == 2
+
+
+def test_old_comparison_payload_remains_valid_without_optional_dat_field():
+    payload = create_comparison(
+        FakeProvider(), session_key=9554, driver_a="VER", driver_b="NOR"
+    ).model_dump(mode="json")
+    payload.pop("estimated_distance_comparison")
+    from app.schemas.comparison import ComparisonResponse
+
+    older_payload = ComparisonResponse.model_validate(payload)
+    assert older_payload.estimated_distance_comparison is None
 
 
 def test_comparison_rejects_ambiguous_or_missing_session():

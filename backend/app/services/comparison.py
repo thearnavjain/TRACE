@@ -9,9 +9,13 @@ from app.models.historical import CarDataSample, DriverMetadata, LapRecord, Sess
 from app.schemas.comparison import (
     CircuitPositionComparison,
     ComparisonResponse,
+    DistanceDriverCoverage,
     DataProvenanceSummary,
     DriverComparison,
     DriverPositionTrace,
+    EstimatedDistanceComparison,
+    EstimatedDistancePoint,
+    EstimatedDistanceSegment,
     LapSummary,
     LapTimeComparison,
     SessionSummary,
@@ -26,6 +30,15 @@ from app.services.circuit_position import (
     POSITION_PATH_GAP_THRESHOLD_SECONDS,
     POSITION_SAMPLE_AGE_TOLERANCE_SECONDS,
     normalize_position_trace,
+)
+from app.services.distance_alignment import (
+    DISTANCE_GRID_SPACING_METRES,
+    align_distance_traces,
+)
+from app.services.distance_integration import (
+    MAX_DISTANCE_GAP_SECONDS,
+    DistanceTrace,
+    integrate_distance_trace,
 )
 
 
@@ -199,7 +212,7 @@ def _driver_result(
     driver: DriverMetadata,
     candidate: LapRecord,
     selection_mode: SelectionMode,
-) -> tuple[DriverComparison, list[str]]:
+) -> tuple[DriverComparison, list[str], Sequence[CarDataSample]]:
     if candidate.raw_date_start is None or candidate.lap_duration_seconds is None:
         raise ComparisonError(422, "lap_window_unavailable", f"{driver.acronym} candidate lap has no usable time window.")
     if candidate.lap_number is None or candidate.driver_number is None:
@@ -250,7 +263,111 @@ def _driver_result(
         ),
         telemetry=points,
         speed_summary=summarize_speed(points),
-    ), warnings
+    ), warnings, samples
+
+
+def _unavailable_distance_trace(sample_count: int, reason: str) -> DistanceTrace:
+    coverage: dict[str, object] = {
+        "status": "unavailable",
+        "raw_sample_count": sample_count,
+        "valid_speed_sample_count": 0,
+        "invalid_speed_count": 0,
+        "invalid_timestamp_count": 0,
+        "duplicate_timestamp_count": 0,
+        "duplicate_timestamp_group_count": 0,
+        "reordered_record_count": 0,
+        "excluded_gap_count": 0,
+        "excluded_gap_seconds": 0.0,
+        "zero_distance_interval_count": 0,
+        "initial_boundary_extension_seconds": None,
+        "initial_boundary_extension_metres": None,
+        "final_boundary_extension_seconds": None,
+        "final_boundary_extension_metres": None,
+        "first_observed_distance_m": None,
+        "last_observed_distance_m": None,
+        "supported_distance_range_m": None,
+        "estimated_lap_end_distance_m": None,
+        "segment_count": 0,
+        "later_samples_unknown_cumulative_offset_count": 0,
+        "warnings": ["Distance calculation failed; existing comparison data was retained."],
+    }
+    return DistanceTrace("unavailable", reason, (), coverage)
+
+
+def _estimated_distance_comparison(
+    samples_a: Sequence[CarDataSample], lap_a: LapRecord,
+    samples_b: Sequence[CarDataSample], lap_b: LapRecord,
+) -> EstimatedDistanceComparison:
+    try:
+        trace_a = integrate_distance_trace(samples_a, lap_a)
+        trace_b = integrate_distance_trace(samples_b, lap_b)
+        aligned = align_distance_traces(
+            trace_a, trace_b,
+            max_gap_seconds=MAX_DISTANCE_GAP_SECONDS,
+            grid_spacing_m=DISTANCE_GRID_SPACING_METRES,
+        )
+    except Exception:
+        trace_a = _unavailable_distance_trace(len(samples_a), "DAT calculation failed.")
+        trace_b = _unavailable_distance_trace(len(samples_b), "DAT calculation failed.")
+        aligned_status = "unavailable"
+        unavailable_reason = "Estimated-distance analysis could not be calculated from the returned telemetry."
+        aligned_segments = ()
+        shared_range = None
+        alignment_warnings: list[str] = ["The existing lap-time and telemetry comparison remains available."]
+    else:
+        aligned_status = aligned.status
+        unavailable_reason = aligned.unavailable_reason
+        aligned_segments = aligned.segments
+        shared_range = aligned.shared_range_m
+        alignment_warnings = list(aligned.warnings)
+
+    coverage_a = DistanceDriverCoverage(
+        **{**trace_a.coverage, "unavailable_reason": trace_a.unavailable_reason}
+    )
+    coverage_b = DistanceDriverCoverage(
+        **{**trace_b.coverage, "unavailable_reason": trace_b.unavailable_reason}
+    )
+    if unavailable_reason and aligned_status == "unavailable":
+        driver_reasons = [
+            f"Driver A: {coverage_a.unavailable_reason}" if coverage_a.unavailable_reason else None,
+            f"Driver B: {coverage_b.unavailable_reason}" if coverage_b.unavailable_reason else None,
+        ]
+        details = "; ".join(reason for reason in driver_reasons if reason)
+        if details:
+            unavailable_reason = f"{unavailable_reason} {details}"
+    warnings = [
+        *[f"Driver A: {warning}" for warning in coverage_a.warnings],
+        *[f"Driver B: {warning}" for warning in coverage_b.warnings],
+        *alignment_warnings,
+        "Distance is estimated by integrating recorded speed from the provider-reported lap start; physical track distance is unverified.",
+        "Equal estimated distances do not guarantee identical physical circuit positions or racing lines.",
+    ]
+    return EstimatedDistanceComparison(
+        status=aligned_status,
+        maximum_gap_seconds=MAX_DISTANCE_GAP_SECONDS,
+        grid_spacing_m=DISTANCE_GRID_SPACING_METRES,
+        shared_range_m=shared_range,
+        driver_a_coverage=coverage_a,
+        driver_b_coverage=coverage_b,
+        segments=[
+            EstimatedDistanceSegment(
+                start_distance_m=segment.start_distance_m,
+                end_distance_m=segment.end_distance_m,
+                points=[
+                    EstimatedDistancePoint(
+                        distance_m=point.distance_m,
+                        driver_a_speed_kph=point.driver_a_speed_kph,
+                        driver_b_speed_kph=point.driver_b_speed_kph,
+                        driver_b_minus_driver_a_kph=point.driver_b_minus_driver_a_kph,
+                    )
+                    for point in segment.points
+                ],
+            )
+            for segment in aligned_segments
+        ],
+        unavailable_reason=unavailable_reason,
+        warnings=warnings,
+    )
 
 
 def _driver_position_trace(
@@ -362,8 +479,8 @@ def create_comparison(
         delta = lap_delta_seconds(selected[0], selected[1])
         if delta is None:
             raise ComparisonError(422, "lap_time_unavailable", "A selected candidate lap time is non-finite or unavailable.")
-        result_a, warnings_a = _driver_result(provider, session, driver_meta[0], selected[0], selection_modes[0])
-        result_b, warnings_b = _driver_result(provider, session, driver_meta[1], selected[1], selection_modes[1])
+        result_a, warnings_a, raw_samples_a = _driver_result(provider, session, driver_meta[0], selected[0], selection_modes[0])
+        result_b, warnings_b, raw_samples_b = _driver_result(provider, session, driver_meta[1], selected[1], selection_modes[1])
         position_a, position_warnings_a = _driver_position_trace(
             provider, session, driver_meta[0], selected[0], result_a
         )
@@ -381,6 +498,9 @@ def create_comparison(
             result_b.telemetry,
             driver_a=result_a.acronym,
             driver_b=result_b.acronym,
+        )
+        distance_comparison = _estimated_distance_comparison(
+            raw_samples_a, selected[0], raw_samples_b, selected[1]
         )
     except ComparisonError:
         raise
@@ -414,6 +534,7 @@ def create_comparison(
             driver_b=position_b,
             warnings=position_warnings,
         ),
+        estimated_distance_comparison=distance_comparison,
         warnings=[
             "Selected laps are candidates; OpenF1 does not establish official lap validity or personal-best status.",
             "Velocity traces use elapsed time from each driver's first returned sample; speed is not aligned by circuit distance.",
