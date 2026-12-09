@@ -36,11 +36,12 @@ TRACE means **Telemetry & Race Analysis for Competitive Engineering**. It is a h
 - Compare automatic candidate laps or select eligible lap numbers manually.
 - View recorded lap times, sector times when available, and the signed lap-time difference.
 - Explore each driver's speed trace against elapsed time and inspect nearby timestamped telemetry samples.
+- View a circuit-position graph reconstructed from the two selected laps' OpenF1 location samples; the existing elapsed-time scrubber updates both recorded-position markers.
 - Inspect available speed, throttle, brake, gear, and RPM values, with missing readings shown as unavailable.
 - Read plain-language explanations of the lap-time difference and the largest observed nearby speed difference.
 - See loading, empty, unavailable-data, provider-error, and rate-limit states where applicable.
 
-TRACE's candidate-lap rules do not verify official lap validity or personal-best status. The telemetry chart uses elapsed time, not circuit distance; similar elapsed times do not mean the cars were at the same track position.
+TRACE's candidate-lap rules do not verify official lap validity or personal-best status. The velocity chart uses elapsed time, not circuit distance; similar elapsed times do not mean the cars were at the same track position. The position graph draws the approximate recorded X/Y paths supplied by OpenF1, not an official circuit outline. Coordinate units and lateral tyre placement are unavailable. Position markers use the nearest sample within a bounded time tolerance, and gaps in the recorded path are left disconnected.
 
 ## Live deployment and architecture
 
@@ -51,7 +52,7 @@ flowchart LR
   U[Browser] --> V[Vercel: Next.js and TypeScript]
   V -->|NEXT_PUBLIC_API_URL / JSON API| R[Render: FastAPI]
   R -->|Historical REST requests| O[OpenF1]
-  O -->|Sessions, drivers, laps, car data| R
+  O -->|Sessions, drivers, laps, car and location data| R
   R -->|Normalized comparison response| V
 ```
 
@@ -167,7 +168,7 @@ Backend tests use mocked provider responses and offline fixtures; they do not es
 
 ## Data methodology and limitations
 
-The comparison workflow uses OpenF1's historical `/meetings`, `/sessions`, `/drivers`, `/laps`, and `/car_data` endpoints. It resolves event and session options from returned provider metadata and uses stable session keys for later requests. The app handles provider errors and rate limits; historical access, response completeness, and availability remain subject to OpenF1's service and terms.
+The comparison workflow uses OpenF1's historical `/meetings`, `/sessions`, `/drivers`, `/laps`, `/car_data`, and `/location` endpoints. It resolves event and session options from returned provider metadata and uses stable session keys for later requests. The app handles provider errors and rate limits; historical access, response completeness, and availability remain subject to OpenF1's service and terms. The two location requests add paced provider calls to each comparison and can leave the position panel unavailable without invalidating the lap-time or velocity results.
 
 TRACE's automatic candidate policy selects the shortest returned lap that has a finite lap time, finite times for all three sectors, and an explicit `is_pit_out_lap=false`. Manual options follow those eligibility checks and additionally require an unambiguous lap number and a timezone-aware start timestamp so the requested lap can be retrieved. These are application selection rules, not official validity checks. OpenF1 does not provide sufficient evidence for TRACE to label a candidate officially valid, clean, or a personal best.
 
@@ -175,7 +176,7 @@ The signed lap-time delta is **Driver B minus Driver A**. A negative value means
 
 Telemetry samples retain provider timestamps. Each trace's elapsed-time origin is its own first returned sample. TRACE plots speed over elapsed time and compares nearest speed-valid samples only within the shared elapsed-time range and within a 0.150-second separation threshold. It does not interpolate or align readings by sample row. Because circuit distance is not calibrated, the chart and speed-gap insight do not represent matching track positions and cannot identify a specific corner or explain why a time or speed difference occurred.
 
-OpenF1 does not provide source-freshness information in the comparison response. The UI reports retrieval time, but that is not the provider's measurement timestamp. Detailed live and offline evidence, including the known 2024 British GP qualifying example, is preserved in the [data-validation record](docs/data-validation.md).
+OpenF1 does not provide source-freshness information in the comparison response. The UI reports retrieval time, but that is not the provider's measurement timestamp. Detailed live and offline evidence, including the known 2024 British GP qualifying example and the location-path validation, is preserved in the [data-validation record](docs/data-validation.md).
 
 ## Deployment guide
 

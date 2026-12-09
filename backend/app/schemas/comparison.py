@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class SessionSummary(BaseModel):
@@ -57,6 +57,33 @@ class DriverComparison(BaseModel):
     speed_summary: SpeedSummary
 
 
+class CircuitPositionPoint(BaseModel):
+    """One actual OpenF1 location reading on the comparison elapsed-time axis."""
+
+    timestamp: datetime
+    elapsed_seconds: float
+    x: float
+    y: float
+
+
+class DriverPositionTrace(BaseModel):
+    driver_acronym: str
+    samples: list[CircuitPositionPoint]
+    unavailable_reason: str | None = None
+
+
+class CircuitPositionComparison(BaseModel):
+    status: Literal["available", "partial", "unavailable"]
+    geometry: Literal["reconstructed_recorded_paths"] = "reconstructed_recorded_paths"
+    coordinate_unit: str | None = None
+    elapsed_time_reference: str = "Each driver's first returned car-data timestamp, matching the velocity-time trace origin."
+    sample_age_tolerance_seconds: float
+    path_gap_threshold_seconds: float
+    driver_a: DriverPositionTrace
+    driver_b: DriverPositionTrace
+    warnings: list[str] = Field(default_factory=list)
+
+
 class LapTimeComparison(BaseModel):
     convention: Literal["driver_b_minus_driver_a"] = "driver_b_minus_driver_a"
     delta_seconds: float
@@ -96,3 +123,4 @@ class ComparisonResponse(BaseModel):
     speed_difference_insight: SpeedDifferenceInsight
     provenance: DataProvenanceSummary
     warnings: list[str]
+    circuit_position: CircuitPositionComparison | None = None

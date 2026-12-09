@@ -1,9 +1,9 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { ApiStatus } from "@/components/api-status";
-import { Comparison, DriverComparison, DriverOption, LapOptionsResponse, MeetingOption, SessionsResponse, TelemetryPoint, formatLapTime } from "@/lib/comparison";
+import { CircuitPositionComparison, CircuitPositionPoint, Comparison, DriverComparison, DriverOption, LapOptionsResponse, MeetingOption, SessionsResponse, TelemetryPoint, formatLapTime } from "@/lib/comparison";
 
 type ApiFailure = { detail?: { code?: string; message?: string } };
 type SpeedTelemetryPoint = TelemetryPoint & { speed_kph: number };
@@ -88,7 +88,11 @@ function explainSpeedGap(comparison: Comparison): string | null {
   return `${result} ${comparison.driver_a.acronym}: ${aSpeed.toFixed(0)} km/h at ${insight.driver_a_elapsed_seconds!.toFixed(2)} s; ${comparison.driver_b.acronym}: ${bSpeed.toFixed(0)} km/h at ${insight.driver_b_elapsed_seconds!.toFixed(2)} s. ${separation}`;
 }
 
-function SpeedChart({ comparison }: { comparison: Comparison }) {
+function SpeedChart({ comparison, targetElapsed, onTargetElapsedChange }: {
+  comparison: Comparison;
+  targetElapsed: number | null;
+  onTargetElapsedChange: (elapsed: number) => void;
+}) {
   const width = 1000;
   const height = 360;
   const margins = { top: 20, right: 28, bottom: 48, left: 58 };
@@ -102,7 +106,6 @@ function SpeedChart({ comparison }: { comparison: Comparison }) {
   const yMax = Math.ceil(maxSpeed / 50) * 50;
   const x = (value: number) => margins.left + (value / maxX) * chartWidth;
   const y = (value: number) => margins.top + chartHeight - (value / yMax) * chartHeight;
-  const [targetElapsed, setTargetElapsed] = useState<number | null>(null);
   const ticks = Array.from({ length: 5 }, (_, index) => (yMax * index) / 4);
   const pointAt = (driver: DriverComparison, elapsed: number) => driver.telemetry.reduce<TelemetryPoint | null>(
     (nearest, point) => !nearest || Math.abs(point.elapsed_seconds - elapsed) < Math.abs(nearest.elapsed_seconds - elapsed) ? point : nearest,
@@ -114,7 +117,7 @@ function SpeedChart({ comparison }: { comparison: Comparison }) {
     const bounds = event.currentTarget.ownerSVGElement?.getBoundingClientRect();
     if (!bounds) return;
     const chartX = ((event.clientX - bounds.left) / bounds.width) * width;
-    setTargetElapsed(Math.max(0, Math.min(maxX, ((chartX - margins.left) / chartWidth) * maxX)));
+    onTargetElapsedChange(Math.max(0, Math.min(maxX, ((chartX - margins.left) / chartWidth) * maxX)));
   };
   const sampledOffset = samples?.[0] && samples[1]
     ? Math.abs(samples[0].elapsed_seconds - samples[1].elapsed_seconds)
@@ -161,7 +164,7 @@ function SpeedChart({ comparison }: { comparison: Comparison }) {
         {selectedX !== null && <line x1={selectedX} x2={selectedX} y1={margins.top} y2={height - margins.bottom} className="hover-line" pointerEvents="none" />}
       </svg>
       <label className="scrubber-label" htmlFor="telemetry-scrubber">Inspect elapsed time <span>{targetElapsed === null ? "Move over chart or use slider" : `${targetElapsed.toFixed(2)} s`}</span></label>
-      <input id="telemetry-scrubber" className="chart-scrubber" type="range" min="0" max={maxX} step="0.01" value={targetElapsed ?? 0} aria-label="Inspect nearest telemetry samples at elapsed time" onChange={(event) => setTargetElapsed(Number(event.target.value))} />
+      <input id="telemetry-scrubber" className="chart-scrubber" type="range" min="0" max={maxX} step="0.01" value={targetElapsed ?? 0} aria-label="Inspect nearest telemetry samples at elapsed time" onChange={(event) => onTargetElapsedChange(Number(event.target.value))} />
       {samples && <div className="sample-inspection" aria-live="polite">
         <div className="inspection-heading"><span className="field-label">NEAREST RETURNED SAMPLES</span>
           {sampledOffset !== null && <span>{sampledOffset < 0.0005 ? "Same elapsed time" : `${sampledOffset.toFixed(3)} s apart in elapsed time`}</span>}
@@ -181,6 +184,110 @@ function SpeedChart({ comparison }: { comparison: Comparison }) {
       </div>}
     </div>
   );
+}
+
+type PositionLayout = {
+  point: (sample: CircuitPositionPoint) => [number, number];
+  paths: [string[], string[]];
+  isolated: [[number, number][], [number, number][]];
+};
+
+function makePositionLayout(position: CircuitPositionComparison): PositionLayout | null {
+  const traces = [position.driver_a, position.driver_b];
+  const points = traces.flatMap((trace) => trace.samples);
+  if (!points.length) return null;
+  const width = 1000;
+  const height = 500;
+  const padding = 36;
+  const minX = Math.min(...points.map((point) => point.x));
+  const maxX = Math.max(...points.map((point) => point.x));
+  const minY = Math.min(...points.map((point) => point.y));
+  const maxY = Math.max(...points.map((point) => point.y));
+  const rangeX = Math.max(maxX - minX, 1);
+  const rangeY = Math.max(maxY - minY, 1);
+  const scale = Math.min((width - padding * 2) / rangeX, (height - padding * 2) / rangeY);
+  const offsetX = (width - rangeX * scale) / 2;
+  const offsetY = (height - rangeY * scale) / 2;
+  const point = (sample: CircuitPositionPoint): [number, number] => [
+    offsetX + (sample.x - minX) * scale,
+    height - offsetY - (sample.y - minY) * scale,
+  ];
+  const isolated: [[number, number][], [number, number][]] = [[], []];
+  const paths = traces.map((trace, traceIndex) => {
+    const segments: CircuitPositionPoint[][] = [];
+    let active: CircuitPositionPoint[] = [];
+    for (const sample of trace.samples) {
+      if (active.length && sample.elapsed_seconds - active[active.length - 1].elapsed_seconds > position.path_gap_threshold_seconds) {
+        segments.push(active);
+        active = [];
+      }
+      active.push(sample);
+    }
+    if (active.length) segments.push(active);
+    return segments.flatMap((segment) => {
+      if (segment.length === 1) {
+        isolated[traceIndex as 0 | 1].push(point(segment[0]));
+        return [];
+      }
+      return [segment.map((sample, index) => {
+      const [x, y] = point(sample);
+      return `${index === 0 ? "M" : "L"}${x.toFixed(2)},${y.toFixed(2)}`;
+      }).join(" ")];
+    });
+  }) as [string[], string[]];
+  return { point, paths, isolated };
+}
+
+function nearestPosition(trace: CircuitPositionComparison["driver_a"], elapsed: number, tolerance: number): CircuitPositionPoint | null {
+  let nearest: CircuitPositionPoint | null = null;
+  for (const sample of trace.samples) {
+    if (!nearest || Math.abs(sample.elapsed_seconds - elapsed) < Math.abs(nearest.elapsed_seconds - elapsed)) nearest = sample;
+  }
+  return nearest && Math.abs(nearest.elapsed_seconds - elapsed) <= tolerance ? nearest : null;
+}
+
+function CircuitPositionGraph({ comparison, targetElapsed }: { comparison: Comparison; targetElapsed: number | null }) {
+  const position = comparison.circuit_position;
+  const layout = useMemo(() => position ? makePositionLayout(position) : null, [position]);
+  if (!position || position.status === "unavailable" || !layout) {
+    const unavailableMessages = position
+      ? [position.driver_a.unavailable_reason, position.driver_b.unavailable_reason].filter(Boolean).join(" ")
+      : "";
+    return <section className="circuit-panel" aria-labelledby="circuit-position-title">
+      <div className="panel-heading"><div><span className="field-label">RECORDED LOCATION DATA</span><h2 id="circuit-position-title">Circuit position</h2></div><span className="unit-label">X / Y · UNIT UNKNOWN</span></div>
+      <div className="circuit-unavailable" role="status">{unavailableMessages || "OpenF1 returned no usable location samples for these candidate laps."}</div>
+      <p className="chart-note">The velocity-time graph and sample inspector remain available. No circuit layout is substituted.</p>
+    </section>;
+  }
+
+  const elapsed = targetElapsed ?? 0;
+  const drivers = [position.driver_a, position.driver_b];
+  const colors = ["#c6f36a", "#8eb9ff"];
+  const selected = drivers.map((trace) => nearestPosition(trace, elapsed, position.sample_age_tolerance_seconds));
+  return <section className="circuit-panel" aria-labelledby="circuit-position-title">
+    <div className="panel-heading"><div><span className="field-label">RECORDED LOCATION DATA</span><h2 id="circuit-position-title">Circuit position</h2></div><span className="unit-label">X / Y · UNIT UNKNOWN</span></div>
+    <div className="circuit-heading-meta"><span>{position.status === "partial" ? "One recorded path available" : "Reconstructed recorded paths"}</span><strong>{targetElapsed === null ? "Start · 0.00 s" : `${elapsed.toFixed(2)} s elapsed`}</strong></div>
+    {layout && <svg className="circuit-svg" viewBox="0 0 1000 500" preserveAspectRatio="xMidYMid meet" role="img" aria-label={`Reconstructed recorded position paths for ${comparison.driver_a.acronym} and ${comparison.driver_b.acronym}. Position markers correspond to elapsed time ${elapsed.toFixed(2)} seconds.`}>
+      {layout.paths.map((paths, driverIndex) => <g key={drivers[driverIndex].driver_acronym}>
+        {paths.map((path, index) => path.includes(" L") ? <path key={index} d={path} className="circuit-path" stroke={colors[driverIndex]} /> : null)}
+        {layout.isolated[driverIndex].map(([x, y], index) => <circle key={`isolated-${index}`} cx={x} cy={y} r="2" fill={colors[driverIndex]} opacity=".55" />)}
+        {selected[driverIndex] && <g transform={`translate(${layout.point(selected[driverIndex]!)[0]} ${layout.point(selected[driverIndex]!)[1]})`}>
+          <circle r="12" fill="#101311" stroke={colors[driverIndex]} strokeWidth="2.5" />
+          <circle r="4.5" fill={colors[driverIndex]} />
+        </g>}
+      </g>)}
+    </svg>}
+    <div className="circuit-legend">{drivers.map((trace, index) => <span key={trace.driver_acronym}><i style={{ backgroundColor: colors[index] }} />{trace.driver_acronym}<small>{trace.samples.length} positions</small></span>)}</div>
+    <div className="circuit-readouts" aria-live="polite">{drivers.map((trace, index) => {
+      const sample = selected[index];
+      return <div className={`circuit-readout ${index === 0 ? "circuit-lime" : "circuit-blue"}`} key={trace.driver_acronym}>
+        <strong>{trace.driver_acronym}</strong>
+        {sample ? <span>{sample.elapsed_seconds.toFixed(2)} s trace offset · {Math.abs(sample.elapsed_seconds - elapsed).toFixed(3)} s from selection · {new Date(sample.timestamp).toISOString().replace("T", " ").replace("Z", " UTC")}</span> : <span>{trace.unavailable_reason || `No recorded position within ${position.sample_age_tolerance_seconds.toFixed(2)} s of the selected time.`}</span>}
+      </div>;
+    })}</div>
+    <p className="chart-note">Markers use the nearest recorded position within {position.sample_age_tolerance_seconds.toFixed(2)} s. The same slider offset is measured from each driver&apos;s own trace origin, not synchronized wall-clock time. Path gaps over {position.path_gap_threshold_seconds.toFixed(2)} s are left disconnected. This reconstructed path is approximate, has no verified physical units, and is not an official circuit boundary or exact tyre position.</p>
+    {position.status === "partial" && <p className="circuit-warning" role="status">{position.driver_a.unavailable_reason || position.driver_b.unavailable_reason || "Position data is available for only one driver."}</p>}
+  </section>;
 }
 
 function Metric({ driver, tone }: { driver: DriverComparison; tone: "lime" | "blue" }) {
@@ -216,6 +323,7 @@ export function ComparisonWorkspace() {
   const [lapOptionsState, setLapOptionsState] = useState<"idle" | "loading" | "ready" | "empty" | "error">("idle");
   const [lapOptionsError, setLapOptionsError] = useState("");
   const [comparison, setComparison] = useState<Comparison | null>(null);
+  const [targetElapsed, setTargetElapsed] = useState<number | null>(null);
   const [state, setState] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [error, setError] = useState<{ message: string; code?: string; retry?: string } | null>(null);
   const compareAbort = useRef<AbortController | null>(null);
@@ -232,6 +340,7 @@ export function ComparisonWorkspace() {
     compareAbort.current?.abort();
     compareAbort.current = null;
     setComparison(null);
+    setTargetElapsed(null);
     setError(null);
     setState("idle");
   }, []);
@@ -370,6 +479,7 @@ export function ComparisonWorkspace() {
   async function runComparison(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setComparison(null);
+    setTargetElapsed(null);
     setError(null);
     setState("loading");
     const query = new URLSearchParams({ session_key: sessionKey, driver_a: driverA, driver_b: driverB });
@@ -465,7 +575,7 @@ export function ComparisonWorkspace() {
       {(metadataState === "idle" || metadataState === "empty" || metadataState === "error" || driversState === "empty" || driversState === "error" || lapOptionsState === "empty" || lapOptionsState === "error") && <div className="metadata-notice" role="status"><span className="field-label">{metadataState === "error" || driversState === "error" || lapOptionsState === "error" ? "METADATA UNAVAILABLE" : metadataState === "idle" ? "SELECT A HISTORICAL YEAR" : "NO SELECTABLE DATA"}</span><p>{lapOptionsError || metadataError || (driversState === "empty" ? "OpenF1 returned no drivers for this session." : lapOptionsState === "empty" ? "No lap records were returned for these drivers. Automatic comparison may not be available." : metadataState === "idle" ? "Enter a year from 2023 onward to load meetings and sessions returned by OpenF1." : `OpenF1 returned no meetings or sessions for ${year}. Choose another year.`)}</p></div>}
 
       {state === "idle" && <div className="empty-state"><div className="empty-orbit"><span>01</span></div><h2>Ready when you are.</h2><p>Run the comparison to retrieve real lap and telemetry data from OpenF1.</p></div>}
-      {state === "loading" && <div className="loading-state" role="status"><span className="spinner large" /><div><h2>Retrieving session data</h2><p>OpenF1 requests are paced conservatively. This may take a few seconds.</p></div></div>}
+      {state === "loading" && <div className="loading-state" role="status"><span className="spinner large" /><div><h2>Retrieving session data</h2><p>OpenF1 requests are paced conservatively, including optional recorded positions. This may take a few seconds.</p></div></div>}
       {state === "error" && error && <div className="error-state" role="alert"><span className="error-icon">!</span><div><span className="field-label">{error.code === "provider_rate_limited" ? "RATE LIMITED" : "COMPARISON UNAVAILABLE"}</span><h2>{error.message}</h2>{error.retry && <p>Provider requested a cooldown of {error.retry} seconds. Wait before retrying.</p>}<button className="text-button" onClick={(event) => { event.preventDefault(); document.querySelector<HTMLFormElement>(".selection-bar")?.requestSubmit(); }}>Try again <span>↗</span></button></div></div>}
 
       {state === "ready" && comparison && <div className="results">
@@ -485,8 +595,9 @@ export function ComparisonWorkspace() {
             </div>
           </div>
         </section>
-        <section className="chart-panel"><div className="panel-heading"><div><span className="field-label">TELEMETRY OVERLAY</span><h2>Speed trace</h2></div><span className="unit-label">KM/H</span></div><div className="chart-legend"><span><i className="legend-lime" />{comparison.driver_a.acronym} <small>{comparison.driver_a.telemetry.length} samples</small></span><span><i className="legend-blue" />{comparison.driver_b.acronym} <small>{comparison.driver_b.telemetry.length} samples</small></span></div><SpeedChart comparison={comparison} /><p className="chart-note">Horizontal axis is elapsed time from the first returned sample in each trace. Equal elapsed times do not indicate equal track positions.</p></section>
-        <div className="disclosure"><span>DATA QUALIFICATION</span><p>These are selected candidate laps under TRACE’s documented timed, complete-sector, non-pit-out policy. OpenF1 does not establish official lap validity or personal-best status. Distance comparison is unavailable.</p><small>Response assembled {new Date(comparison.provenance.fetched_at).toLocaleString()} · OpenF1 does not provide source freshness.</small></div>
+        <section className="chart-panel"><div className="panel-heading"><div><span className="field-label">TELEMETRY OVERLAY</span><h2>Speed trace</h2></div><span className="unit-label">KM/H</span></div><div className="chart-legend"><span><i className="legend-lime" />{comparison.driver_a.acronym} <small>{comparison.driver_a.telemetry.length} samples</small></span><span><i className="legend-blue" />{comparison.driver_b.acronym} <small>{comparison.driver_b.telemetry.length} samples</small></span></div><SpeedChart comparison={comparison} targetElapsed={targetElapsed} onTargetElapsedChange={setTargetElapsed} /><p className="chart-note">Horizontal axis is elapsed time from the first returned sample in each trace. Equal elapsed times do not indicate equal track positions.</p></section>
+        <CircuitPositionGraph comparison={comparison} targetElapsed={targetElapsed} />
+        <div className="disclosure"><span>DATA QUALIFICATION</span><p>These are selected candidate laps under TRACE’s documented timed, complete-sector, non-pit-out policy. OpenF1 does not establish official lap validity or personal-best status. Distance-aligned speed comparison is unavailable; the circuit-position view uses approximate recorded X/Y paths with unknown units.</p><small>Response assembled {new Date(comparison.provenance.fetched_at).toLocaleString()} · OpenF1 does not provide source freshness.</small></div>
       </div>}
     </section>
     <footer className="app-footer"><span>TRACE / HISTORICAL ANALYSIS</span><span>MEASURED BY DATA. QUALIFIED BY EVIDENCE.</span></footer>

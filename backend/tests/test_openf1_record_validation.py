@@ -96,6 +96,44 @@ def test_car_data_identity_is_checked_and_optional_readings_stay_missing():
     assert samples[0].throttle_percent is None
 
 
+@pytest.mark.parametrize("record", [
+    {"session_key": 9554, "driver_number": 1, "x": 1, "y": 2},
+    {"session_key": 9554, "date": "2024-07-06T15:09:00Z", "x": 1, "y": 2},
+    {"session_key": 9554, "driver_number": 1, "date": "not-a-timestamp", "x": 1, "y": 2},
+    {"session_key": 9554, "driver_number": 1, "date": "2024-07-06T15:09:00Z", "x": "left", "y": 2},
+])
+def test_malformed_location_records_are_rejected(record):
+    with provider_for([record]) as provider:
+        with pytest.raises(HistoricalDataResponseError):
+            provider.get_location(
+                9554, 1,
+                date_start="2024-07-06T15:08:00+00:00",
+                date_end="2024-07-06T15:10:00+00:00",
+            )
+
+
+def test_location_can_be_validly_empty_or_omit_optional_coordinates():
+    with provider_for([]) as provider:
+        assert provider.get_location(
+            9554, 1,
+            date_start="2024-07-06T15:08:00+00:00",
+            date_end="2024-07-06T15:10:00+00:00",
+        ) == []
+
+    partial = [{
+        "session_key": 9554, "driver_number": 1,
+        "date": "2024-07-06T15:09:00Z",
+    }]
+    with provider_for(partial) as provider:
+        samples = provider.get_location(
+            9554, 1,
+            date_start="2024-07-06T15:08:00+00:00",
+            date_end="2024-07-06T15:10:00+00:00",
+        )
+    assert len(samples) == 1
+    assert samples[0].x is None and samples[0].y is None
+
+
 def test_malformed_discovery_rows_return_provider_error_not_empty_success():
     provider = provider_for([{"year": 2024}])
     app.dependency_overrides[get_provider] = lambda: provider

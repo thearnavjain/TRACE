@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from app.api.compare import get_provider
 from app.main import app
 from app.models.historical import (
-    CarDataSample, DataProvenance, DriverMetadata, LapQuality, LapRecord, MeetingMetadata, SessionMetadata,
+    CarDataSample, DataProvenance, DriverMetadata, LapQuality, LapRecord, LocationSample, MeetingMetadata, SessionMetadata,
 )
 from app.services.comparison import ComparisonError, create_comparison
 from app.services.openf1_historical import HistoricalDataHTTPError
@@ -53,6 +53,7 @@ class FakeProvider:
         self.laps_calls = 0
         self.driver_calls = 0
         self.windows = []
+        self.location_windows = []
 
     def find_sessions(self, *, year, session_name=None, country_name=None, meeting_key=None, session_key=None):
         assert year == 2024
@@ -89,8 +90,9 @@ class FakeProvider:
             car(number, f"{base}.990000+00:00", 260),
         ]
 
-    def get_location(self, *args, **kwargs):
-        raise AssertionError("comparison endpoint must not request unneeded location data")
+    def get_location(self, key, number, *, date_start, date_end):
+        self.location_windows.append((key, number, date_start, date_end))
+        return []
 
 
 def test_comparison_uses_metadata_candidate_policy_telemetry_and_delta_schema():
@@ -120,6 +122,66 @@ def test_comparison_uses_metadata_candidate_policy_telemetry_and_delta_schema():
     assert body["speed_difference_insight"]["absolute_difference_kph"] == 0
     assert provider.driver_calls == provider.laps_calls == 1
     assert provider.windows == [1, 4]
+    assert len(provider.location_windows) == 2
+    assert body["circuit_position"]["status"] == "unavailable"
+    assert body["circuit_position"]["coordinate_unit"] is None
+    assert body["circuit_position"]["driver_a"]["samples"] == []
+
+
+def test_comparison_returns_recorded_positions_on_the_velocity_trace_time_origin():
+    provider = FakeProvider()
+
+    def locations(key, number, *, date_start, date_end):
+        provider.location_windows.append((key, number, date_start, date_end))
+        stamp = date_start + timedelta(seconds=0.1)
+        return [LocationSample(
+            raw_date=stamp.isoformat(), session_key=key, meeting_key=1240,
+            driver_number=number, x=float(number), y=2.0 * number, z=None,
+            coordinate_unit=None, provenance=DataProvenance("openf1", "/location", number),
+        )]
+
+    provider.get_location = locations
+    result = create_comparison(
+        provider, session_key=9554, driver_a="VER", driver_b="NOR"
+    )
+    body = result.model_dump(mode="json")
+    assert body["circuit_position"]["status"] == "available"
+    assert body["circuit_position"]["driver_a"]["samples"][0]["x"] == 1.0
+    assert body["circuit_position"]["driver_b"]["samples"][0]["x"] == 4.0
+    # Car origins are .900 s into their respective windows; location samples
+    # are .100 s after candidate start, so their comparison offsets are -0.045 s.
+    assert body["circuit_position"]["driver_a"]["samples"][0]["elapsed_seconds"] == pytest.approx(-0.045)
+    assert body["circuit_position"]["driver_a"]["samples"][0]["timestamp"].endswith("Z")
+    assert body["lap_time_comparison"]["delta_seconds"] == pytest.approx(-0.173)
+
+
+def test_location_identity_mismatch_is_not_returned_as_a_driver_path():
+    provider = FakeProvider()
+    provider.get_location = lambda key, number, **kwargs: [LocationSample(
+        raw_date="2024-07-06T15:08:25.800000+00:00", session_key=123,
+        meeting_key=1240, driver_number=99, x=1.0, y=2.0, z=None,
+        coordinate_unit=None, provenance=DataProvenance("openf1", "/location", 99),
+    )]
+    result = create_comparison(
+        provider, session_key=9554, driver_a="VER", driver_b="NOR"
+    )
+    assert result.circuit_position.status == "unavailable"
+    assert result.circuit_position.driver_a.samples == []
+    assert "identity validation failed" in " ".join(result.circuit_position.warnings)
+    assert result.driver_a.telemetry
+
+
+def test_location_provider_failure_does_not_fail_existing_comparison():
+    provider = FakeProvider()
+    provider.get_location = lambda *args, **kwargs: (_ for _ in ()).throw(
+        HistoricalDataHTTPError("/location", 429, retry_after="1")
+    )
+    result = create_comparison(
+        provider, session_key=9554, driver_a="VER", driver_b="NOR"
+    )
+    assert result.driver_a.telemetry
+    assert result.circuit_position.status == "unavailable"
+    assert result.circuit_position.driver_a.unavailable_reason == "OpenF1 location data was unavailable (HTTP 429)."
 
 
 def test_comparison_rejects_ambiguous_or_missing_session():

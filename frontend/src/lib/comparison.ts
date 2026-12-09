@@ -9,6 +9,31 @@ export type TelemetryPoint = {
   rpm: number | null;
 };
 
+export type CircuitPositionPoint = {
+  timestamp: string;
+  elapsed_seconds: number;
+  x: number;
+  y: number;
+};
+
+export type DriverPositionTrace = {
+  driver_acronym: string;
+  samples: CircuitPositionPoint[];
+  unavailable_reason: string | null;
+};
+
+export type CircuitPositionComparison = {
+  status: "available" | "partial" | "unavailable";
+  geometry: "reconstructed_recorded_paths";
+  coordinate_unit: string | null;
+  elapsed_time_reference: string;
+  sample_age_tolerance_seconds: number;
+  path_gap_threshold_seconds: number;
+  driver_a: DriverPositionTrace;
+  driver_b: DriverPositionTrace;
+  warnings: string[];
+};
+
 export type DriverComparison = {
   acronym: string;
   full_name: string | null;
@@ -74,6 +99,8 @@ export type Comparison = {
     source_freshness: null;
   };
   warnings: string[];
+  // Optional so older API payloads and clients remain compatible.
+  circuit_position?: CircuitPositionComparison | null;
 };
 
 export type SessionOption = {

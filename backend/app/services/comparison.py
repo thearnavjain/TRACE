@@ -7,9 +7,11 @@ from typing import Sequence
 
 from app.models.historical import CarDataSample, DriverMetadata, LapRecord, SessionMetadata
 from app.schemas.comparison import (
+    CircuitPositionComparison,
     ComparisonResponse,
     DataProvenanceSummary,
     DriverComparison,
+    DriverPositionTrace,
     LapSummary,
     LapTimeComparison,
     SessionSummary,
@@ -20,6 +22,11 @@ from app.services.historical_contract import HistoricalDataProvider
 from app.services.openf1_historical import lap_delta_seconds, select_timed_non_pit_out_candidate
 from app.services.lap_selection import SelectionMode, choose_lap, make_lap_options
 from app.services.telemetry_insights import largest_nearby_speed_difference, summarize_speed
+from app.services.circuit_position import (
+    POSITION_PATH_GAP_THRESHOLD_SECONDS,
+    POSITION_SAMPLE_AGE_TOLERANCE_SECONDS,
+    normalize_position_trace,
+)
 
 
 class ComparisonError(Exception):
@@ -246,6 +253,62 @@ def _driver_result(
     ), warnings
 
 
+def _driver_position_trace(
+    provider: HistoricalDataProvider,
+    session: SessionMetadata,
+    driver: DriverMetadata,
+    candidate: LapRecord,
+    comparison: DriverComparison,
+) -> tuple[DriverPositionTrace, list[str]]:
+    """Fetch optional location data without making it a prerequisite for comparison."""
+    acronym = driver.acronym or str(driver.driver_number)
+    if candidate.raw_date_start is None or candidate.lap_duration_seconds is None:
+        return DriverPositionTrace(
+            driver_acronym=acronym, samples=[],
+            unavailable_reason="The selected candidate lap has no usable location time window.",
+        ), []
+    try:
+        start = datetime.fromisoformat(candidate.raw_date_start.replace("Z", "+00:00"))
+        if start.tzinfo is None:
+            raise ValueError("timezone missing")
+    except ValueError:
+        return DriverPositionTrace(
+            driver_acronym=acronym, samples=[],
+            unavailable_reason="The selected candidate lap start time is not timezone-aware.",
+        ), []
+    end = start + timedelta(seconds=candidate.lap_duration_seconds)
+    try:
+        samples = provider.get_location(
+            session.session_key,
+            driver.driver_number,
+            date_start=start,
+            date_end=end,
+        )
+    except Exception as exc:
+        from app.services.openf1_historical import HistoricalDataHTTPError
+        if isinstance(exc, HistoricalDataHTTPError):
+            reason = f"OpenF1 location data was unavailable (HTTP {exc.status_code})."
+        else:
+            reason = "OpenF1 location data could not be retrieved or validated."
+        return DriverPositionTrace(
+            driver_acronym=acronym, samples=[], unavailable_reason=reason,
+        ), [f"{acronym} circuit-position data is unavailable; the lap-time and velocity comparison remains available."]
+
+    origin = comparison.telemetry[0].timestamp
+    trace, warnings = normalize_position_trace(
+        samples,
+        session_key=session.session_key,
+        driver_number=driver.driver_number,
+        driver_acronym=acronym,
+        elapsed_origin=origin,
+        window_start=start,
+        window_end=end,
+    )
+    if trace.unavailable_reason:
+        warnings.append(f"{acronym} circuit-position trace is unavailable: {trace.unavailable_reason}")
+    return trace, warnings
+
+
 def create_comparison(
     provider: HistoricalDataProvider,
     *, driver_a: str, driver_b: str, year: int | None = None,
@@ -301,6 +364,18 @@ def create_comparison(
             raise ComparisonError(422, "lap_time_unavailable", "A selected candidate lap time is non-finite or unavailable.")
         result_a, warnings_a = _driver_result(provider, session, driver_meta[0], selected[0], selection_modes[0])
         result_b, warnings_b = _driver_result(provider, session, driver_meta[1], selected[1], selection_modes[1])
+        position_a, position_warnings_a = _driver_position_trace(
+            provider, session, driver_meta[0], selected[0], result_a
+        )
+        position_b, position_warnings_b = _driver_position_trace(
+            provider, session, driver_meta[1], selected[1], result_b
+        )
+        position_status = (
+            "available" if position_a.samples and position_b.samples
+            else "partial" if position_a.samples or position_b.samples
+            else "unavailable"
+        )
+        position_warnings = [*position_warnings_a, *position_warnings_b]
         speed_insight = largest_nearby_speed_difference(
             result_a.telemetry,
             result_b.telemetry,
@@ -331,11 +406,21 @@ def create_comparison(
         ),
         speed_difference_insight=speed_insight,
         provenance=DataProvenanceSummary(fetched_at=fetched_at or datetime.now(timezone.utc)),
+        circuit_position=CircuitPositionComparison(
+            status=position_status,
+            sample_age_tolerance_seconds=POSITION_SAMPLE_AGE_TOLERANCE_SECONDS,
+            path_gap_threshold_seconds=POSITION_PATH_GAP_THRESHOLD_SECONDS,
+            driver_a=position_a,
+            driver_b=position_b,
+            warnings=position_warnings,
+        ),
         warnings=[
             "Selected laps are candidates; OpenF1 does not establish official lap validity or personal-best status.",
-            "Distance-based comparison is unavailable; chart coordinates are elapsed time from each trace's first returned sample.",
+            "Velocity traces use elapsed time from each driver's first returned sample; speed is not aligned by circuit distance.",
             "Speed differences use nearest speed-valid samples within a bounded elapsed-time tolerance; readings are not guaranteed to represent the same circuit position.",
             *warnings_a,
             *warnings_b,
+            "Circuit paths are reconstructed from approximate OpenF1 location samples; coordinates have no verified physical unit and are not an official circuit boundary.",
+            *position_warnings,
         ],
     )

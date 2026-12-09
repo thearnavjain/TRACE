@@ -357,3 +357,32 @@ Offline backend tests cover both delta signs, ties, missing lap data, equal spee
 Provider record collections are validated before normalization. Required identifiers and types, supplied timestamps, and returned filter values are checked for each endpoint; malformed rows reject the collection instead of being silently filtered into a partial success. An empty JSON array remains a valid empty provider response. Optional telemetry measurements may be absent and remain unavailable.
 
 Comparison assembly also verifies that each car-data sample identifies the requested session and driver. Offline regression tests cover malformed and mixed records, valid empty responses, filter mismatches, optional missing readings, and telemetry identity mismatches. These tests use mocked HTTP responses; they do not verify current OpenF1 availability.
+
+## Circuit position comparison graph
+
+### Data and geometry
+
+Investigation and implementation date: 2026-12-09. OpenF1's documented [`/location` endpoint](https://openf1.org/docs/#location) returns `date`, `session_key`, `driver_number`, `meeting_key`, and approximate Cartesian `x`, `y`, `z` coordinates. The documentation describes an approximate sample rate of about 3.7 Hz, says the coordinate origin appears arbitrary, and says the data does not establish lateral placement. It does not document a coordinate unit. TRACE therefore leaves the unit unknown and does not convert the coordinates into metres or use them as calibrated distance.
+
+One controlled live check used the existing adapter to request only the two previously identified candidate-lap windows in session 9554 (no session/driver/lap rescan):
+
+| Driver | Session / driver returned | Location samples | Finite X/Y with parsed timestamps | Duplicate timestamps | Median interval | Largest observed interval |
+|---|---|---:|---:|---:|---:|---:|
+| VER (#1) | 9554 / 1 | 330 | 330 | 0 | 0.259 s | 0.700 s |
+| NOR (#4) | 9554 / 4 | 329 | 329 | 0 | 0.241 s | 0.940 s |
+
+Both live responses contained exactly `date`, `driver_number`, `meeting_key`, `session_key`, `x`, `y`, and `z`; session and driver identities matched the requested records. This confirms location samples for these two historical candidate windows only. It does not validate every supported session or resolve the provider's approximate lap-start semantics noted earlier in this document.
+
+The UI draws the two selected laps' own recorded X/Y polylines in the existing lime and blue colors, using a shared view box, uniform scale, centering, and `preserveAspectRatio`. This is a **reconstructed recorded path**, not an official circuit boundary or a reference map. Coordinates are not rescaled to an assumed circuit length; the SVG's vertical-axis inversion is only a rendering convention, not a claim about geographic orientation. Segments are split when consecutive recorded timestamps are more than 0.50 seconds apart; no line is drawn across those gaps, and no intermediate samples are invented. No path simplification is applied.
+
+### Time selection and missing samples
+
+The circuit view consumes the same elapsed-time state as the existing velocity graph and scrubber. For each driver independently, the backend computes a location sample's elapsed coordinate from that driver's first returned car-data timestamp, preserving the velocity chart's existing time-origin convention. The browser selects the nearest actual location sample within 0.20 seconds of the shared selected elapsed time. That tolerance is below the observed median location sample interval (about 0.24–0.26 seconds); when no point is close enough, the driver readout says no position is available. It does not interpolate or imply equal wall-clock timestamps or circuit positions.
+
+The comparison response adds an optional `circuit_position` object; prior response fields and meanings are unchanged. The object reports whether both, one, or neither path is available, preserves UTC timestamps and elapsed offsets, and states the matching and path-gap thresholds. Location request failures are isolated from lap timing and car telemetry: the comparison still returns its existing core data and marks position unavailable with a provider warning. Empty or malformed location data is not replaced with a guessed circuit. Mismatched session/driver records invalidate that driver's entire position trace.
+
+Offline tests cover sorted/deduplicated records, elapsed-time origin, invalid timestamps, missing/non-finite coordinates, out-of-window points, identity mismatch, empty responses, optional provider failure, and unchanged lap delta/car telemetry behavior. The frontend repository has no component or browser test harness; synchronization and layout were validated through lint, type checking, and production build, not automated browser interaction. The live request above verifies actual provider data shape but is not a complete live `/api/compare` transaction with the new field.
+
+### Remaining limits
+
+The graph conveys approximate progress along a reconstructed path only. It cannot establish a car's exact tyre position, which side of the track it occupied, a racing line, metres travelled, or whether two cars occupied the same physical point. The two candidate-lap start timestamps remain approximate. The 0.20-second marker tolerance and 0.50-second path-gap threshold are explicit product rules based on the observed cadence, not guarantees about all sessions. No caching was added, and each comparison performs two additional paced `/location` requests; provider rate limits or availability can therefore leave the path absent while the timing and velocity comparison remains usable.
