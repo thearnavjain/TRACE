@@ -166,6 +166,29 @@ def test_compare_endpoint_returns_stable_schema_from_mocked_provider():
     assert payload["provenance"]["provider"] == "openf1"
 
 
+@pytest.mark.parametrize("mismatch", ["session", "driver"])
+def test_comparison_rejects_car_data_for_a_different_session_or_driver(mismatch):
+    class MismatchedTelemetry(FakeProvider):
+        def get_car_data(self, key, number, *, date_start, date_end):
+            sample = car(number, "2024-07-06T15:08:25.900000+00:00", 250)
+            if mismatch == "session":
+                sample.session_key = 9999
+            else:
+                sample.driver_number = 4 if number == 1 else number
+            return [sample]
+
+    app.dependency_overrides[get_provider] = lambda: MismatchedTelemetry()
+    try:
+        response = TestClient(app).get("/api/compare", params={
+            "session_key": 9554, "driver_a": "VER", "driver_b": "NOR",
+        })
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 502
+    assert response.json()["detail"]["code"] == "telemetry_identity_mismatch"
+
+
 def test_compare_endpoint_returns_retry_after_for_rate_limit():
     class Limited(FakeProvider):
         def find_sessions(self, **kwargs):

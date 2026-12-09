@@ -208,6 +208,18 @@ def _driver_result(
         session.session_key, driver.driver_number,
         date_start=start, date_end=end,
     )
+    for sample in samples:
+        if (
+            sample.session_key is None
+            or str(sample.session_key) != str(session.session_key)
+            or sample.driver_number is None
+            or sample.driver_number != driver.driver_number
+        ):
+            raise ComparisonError(
+                502,
+                "telemetry_identity_mismatch",
+                f"OpenF1 returned a car-data sample that could not be confirmed for {driver.acronym}'s selected session and driver.",
+            )
     if not samples:
         raise ComparisonError(502, "telemetry_unavailable", f"OpenF1 returned no car-data samples for {driver.acronym}'s selected lap.")
     points, warnings = _sample_points(samples)

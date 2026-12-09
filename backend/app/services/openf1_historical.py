@@ -12,7 +12,7 @@ from datetime import datetime
 from email.utils import parsedate_to_datetime
 from time import monotonic, sleep, time
 from typing import Any, Callable
-from urllib.parse import quote
+from urllib.parse import parse_qsl, quote, urlsplit
 
 import httpx
 
@@ -302,6 +302,125 @@ def _as_string(value: Any) -> str | None:
     return value if isinstance(value, str) else None
 
 
+def _is_identifier(value: Any) -> bool:
+    return not isinstance(value, bool) and isinstance(value, (str, int)) and bool(str(value).strip())
+
+
+def _is_finite_number(value: Any, *, integer: bool = False) -> bool:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        number = float(value)
+    except (OverflowError, ValueError):
+        return False
+    return math.isfinite(number) and (not integer or number.is_integer())
+
+
+def _parse_aware_timestamp(value: Any) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
+
+
+def validate_provider_records(
+    path: str,
+    endpoint: str,
+    params: Mapping[str, Any] | None,
+    records: list[dict[str, Any]],
+) -> None:
+    """Reject malformed or filter-mismatched provider rows atomically.
+
+    Missing optional measurements are valid and remain ``None`` after
+    normalization. A genuinely empty JSON array is valid for every endpoint.
+    """
+    required = {
+        "/meetings": ("meeting_key", "year"),
+        "/sessions": ("session_key", "year"),
+        "/drivers": ("session_key", "driver_number"),
+        "/laps": ("session_key", "driver_number", "lap_number"),
+        "/car_data": ("session_key", "driver_number", "date"),
+        "/location": ("session_key", "driver_number", "date"),
+    }.get(path, ())
+    integer_fields = {
+        "year", "meeting_key", "session_key", "driver_number", "lap_number",
+        "n_gear", "drs", "rpm",
+    }
+    number_fields = {
+        "lap_duration", "duration_sector_1", "duration_sector_2", "duration_sector_3",
+        "speed", "throttle", "brake", "x", "y", "z",
+    }
+    string_fields = {
+        "session_name", "session_type", "country_name", "location", "circuit_short_name",
+        "meeting_name", "meeting_official_name", "name_acronym", "full_name", "team_name",
+    }
+    boolean_fields = {"is_pit_out_lap", "is_accurate", "is_personal_best", "is_deleted"}
+    filters: dict[str, Any] = dict(params or {})
+    filters.update(dict(parse_qsl(urlsplit(endpoint).query, keep_blank_values=True)))
+    field_for_filter = {
+        "year": "year", "meeting_key": "meeting_key", "session_key": "session_key",
+        "driver_number": "driver_number", "session_name": "session_name",
+        "country_name": "country_name",
+    }
+
+    def invalid(index: int, field: str, reason: str) -> None:
+        raise HistoricalDataResponseError(
+            f"OpenF1 endpoint {path} returned an invalid record at index {index}: {field} {reason}"
+        )
+
+    for index, row in enumerate(records):
+        for field in required:
+            value = row.get(field)
+            if field == "date":
+                if value is None:
+                    invalid(index, field, "is required")
+                if _parse_aware_timestamp(value) is None:
+                    invalid(index, field, "is not a timezone-aware timestamp")
+            elif field in integer_fields:
+                if value is None:
+                    invalid(index, field, "is required")
+                if not _is_finite_number(value, integer=True):
+                    invalid(index, field, "is not an integer")
+            elif not _is_identifier(value):
+                invalid(index, field, "is required or is not an identifier")
+
+        for field in integer_fields - set(required):
+            if field in row and row[field] is not None and not _is_finite_number(row[field], integer=True):
+                invalid(index, field, "is not an integer")
+        for field in number_fields:
+            if field in row and row[field] is not None and not _is_finite_number(row[field]):
+                invalid(index, field, "is not a finite number")
+        for field in string_fields:
+            if field in row and row[field] is not None and not isinstance(row[field], str):
+                invalid(index, field, "is not a string")
+        for field in boolean_fields:
+            if field in row and row[field] is not None and not isinstance(row[field], bool):
+                invalid(index, field, "is not a boolean")
+        for field in ("date", "date_start", "date_end"):
+            if field in row and row[field] is not None and _parse_aware_timestamp(row[field]) is None:
+                invalid(index, field, "is not a timezone-aware timestamp")
+
+        for filter_name, record_field in field_for_filter.items():
+            if filter_name not in filters:
+                continue
+            expected = filters[filter_name]
+            actual = row.get(record_field)
+            if actual is None or str(actual).casefold() != str(expected).casefold():
+                invalid(index, record_field, "does not match the requested filter")
+
+        date = _parse_aware_timestamp(row.get("date"))
+        if date is not None:
+            for operator, comparison in (("date>", lambda actual, bound: actual > bound), ("date<", lambda actual, bound: actual < bound)):
+                bound_text = filters.get(operator)
+                if bound_text is not None:
+                    bound = _parse_aware_timestamp(bound_text)
+                    if bound is None or not comparison(date, bound):
+                        invalid(index, "date", "does not match the requested time window")
+
+
 class OpenF1HistoricalData:
     """Synchronous OpenF1 client paced below documented free-tier request limits."""
 
@@ -381,6 +500,7 @@ class OpenF1HistoricalData:
             raise HistoricalDataResponseError(
                 f"OpenF1 endpoint {endpoint_path} returned an unexpected JSON shape"
             )
+        validate_provider_records(endpoint_path, endpoint, params, body)
         return body
 
     def _pace_request(self) -> None:

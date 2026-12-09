@@ -351,3 +351,9 @@ The sample inspector describes each selected nearest returned sample at its own 
 The speed-gap explanation reuses `speed_difference_insight`, including its existing shared elapsed range, nearest speed-valid sample matching, and 0.150-second maximum separation. It reports the two measured speeds and elapsed offsets and explains their separation. Unavailable states are translated to short user-facing explanations. The text says the observations are not circuit-position aligned; it makes no causal claim about the lap-time delta.
 
 Offline backend tests cover both delta signs, ties, missing lap data, equal speed samples, missing/non-finite speeds, no shared elapsed range, and the existing time-separation rules. The frontend has no component-test harness; its presentation logic was checked with TypeScript, lint, and production compilation. No live OpenF1 request was needed or made for this presentation-only milestone. No lap-validity or distance-alignment claim changed.
+
+## OpenF1 record validation hardening
+
+Provider record collections are validated before normalization. Required identifiers and types, supplied timestamps, and returned filter values are checked for each endpoint; malformed rows reject the collection instead of being silently filtered into a partial success. An empty JSON array remains a valid empty provider response. Optional telemetry measurements may be absent and remain unavailable.
+
+Comparison assembly also verifies that each car-data sample identifies the requested session and driver. Offline regression tests cover malformed and mixed records, valid empty responses, filter mismatches, optional missing readings, and telemetry identity mismatches. These tests use mocked HTTP responses; they do not verify current OpenF1 availability.
