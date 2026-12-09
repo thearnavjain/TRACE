@@ -8,6 +8,11 @@ import { CircuitPositionComparison, CircuitPositionPoint, Comparison, DriverComp
 type ApiFailure = { detail?: { code?: string; message?: string } };
 type SpeedTelemetryPoint = TelemetryPoint & { speed_kph: number };
 
+function maxElapsedTime(comparison: Comparison): number {
+  const all = [comparison.driver_a, comparison.driver_b].flatMap((driver) => driver.telemetry);
+  return Math.max(1, ...all.map((point) => point.elapsed_seconds));
+}
+
 function driverLabel(driver: DriverOption): string {
   const identity = [driver.acronym, driver.full_name].filter(Boolean).join(" · ") || `Driver ${driver.driver_number ?? driver.identifier}`;
   return driver.team_name ? `${identity} — ${driver.team_name}` : identity;
@@ -101,7 +106,7 @@ function SpeedChart({ comparison, targetElapsed, onTargetElapsedChange }: {
   const driversToPlot = [comparison.driver_a, comparison.driver_b];
   const all = driversToPlot.flatMap((driver) => driver.telemetry);
   const speedPoints = all.filter(hasSpeed);
-  const maxX = Math.max(1, ...all.map((point) => point.elapsed_seconds));
+  const maxX = maxElapsedTime(comparison);
   const maxSpeed = Math.max(100, ...speedPoints.map((point) => point.speed_kph));
   const yMax = Math.ceil(maxSpeed / 50) * 50;
   const x = (value: number) => margins.left + (value / maxX) * chartWidth;
@@ -163,8 +168,8 @@ function SpeedChart({ comparison, targetElapsed, onTargetElapsedChange }: {
         <rect x={margins.left} y={margins.top} width={chartWidth} height={chartHeight} fill="transparent" onPointerMove={setTargetFromPointer} onClick={setTargetFromPointer} />
         {selectedX !== null && <line x1={selectedX} x2={selectedX} y1={margins.top} y2={height - margins.bottom} className="hover-line" pointerEvents="none" />}
       </svg>
-      <label className="scrubber-label" htmlFor="telemetry-scrubber">Inspect elapsed time <span>{targetElapsed === null ? "Move over chart or use slider" : `${targetElapsed.toFixed(2)} s`}</span></label>
-      <input id="telemetry-scrubber" className="chart-scrubber" type="range" min="0" max={maxX} step="0.01" value={targetElapsed ?? 0} aria-label="Inspect nearest telemetry samples at elapsed time" onChange={(event) => onTargetElapsedChange(Number(event.target.value))} />
+      <label className="scrubber-label" htmlFor="telemetry-scrubber">Inspect velocity-time graph <span>{targetElapsed === null ? "Move over chart or use slider" : `${targetElapsed.toFixed(2)} s`}</span></label>
+      <input id="telemetry-scrubber" className="chart-scrubber" type="range" min="0" max={maxX} step="0.01" value={targetElapsed ?? 0} aria-label="Inspect nearest velocity telemetry samples at elapsed time" onChange={(event) => onTargetElapsedChange(Number(event.target.value))} />
       {samples && <div className="sample-inspection" aria-live="polite">
         <div className="inspection-heading"><span className="field-label">NEAREST RETURNED SAMPLES</span>
           {sampledOffset !== null && <span>{sampledOffset < 0.0005 ? "Same elapsed time" : `${sampledOffset.toFixed(3)} s apart in elapsed time`}</span>}
@@ -246,9 +251,29 @@ function nearestPosition(trace: CircuitPositionComparison["driver_a"], elapsed: 
   return nearest && Math.abs(nearest.elapsed_seconds - elapsed) <= tolerance ? nearest : null;
 }
 
-function CircuitPositionGraph({ comparison, targetElapsed }: { comparison: Comparison; targetElapsed: number | null }) {
+function CircuitPositionGraph({ comparison, targetElapsed, onTargetElapsedChange }: {
+  comparison: Comparison;
+  targetElapsed: number | null;
+  onTargetElapsedChange: (elapsed: number) => void;
+}) {
   const position = comparison.circuit_position;
   const layout = useMemo(() => position ? makePositionLayout(position) : null, [position]);
+  const maxX = maxElapsedTime(comparison);
+  const scrubber = (disabled: boolean) => <>
+    <label className="scrubber-label" htmlFor="circuit-position-scrubber">Inspect circuit position time <span>{targetElapsed === null ? "0.00 s" : `${targetElapsed.toFixed(2)} s`}</span></label>
+    <input
+      id="circuit-position-scrubber"
+      className="chart-scrubber"
+      type="range"
+      min="0"
+      max={maxX}
+      step="0.01"
+      value={targetElapsed ?? 0}
+      aria-label="Inspect both drivers' circuit position at elapsed time"
+      disabled={disabled}
+      onChange={(event) => onTargetElapsedChange(Number(event.target.value))}
+    />
+  </>;
   if (!position || position.status === "unavailable" || !layout) {
     const unavailableMessages = position
       ? [position.driver_a.unavailable_reason, position.driver_b.unavailable_reason].filter(Boolean).join(" ")
@@ -256,6 +281,7 @@ function CircuitPositionGraph({ comparison, targetElapsed }: { comparison: Compa
     return <section className="circuit-panel" aria-labelledby="circuit-position-title">
       <div className="panel-heading"><div><span className="field-label">RECORDED LOCATION DATA</span><h2 id="circuit-position-title">Circuit position</h2></div><span className="unit-label">X / Y · UNIT UNKNOWN</span></div>
       <div className="circuit-unavailable" role="status">{unavailableMessages || "OpenF1 returned no usable location samples for these candidate laps."}</div>
+      {scrubber(true)}
       <p className="chart-note">The velocity-time graph and sample inspector remain available. No circuit layout is substituted.</p>
     </section>;
   }
@@ -277,6 +303,7 @@ function CircuitPositionGraph({ comparison, targetElapsed }: { comparison: Compa
         </g>}
       </g>)}
     </svg>}
+    {scrubber(false)}
     <div className="circuit-legend">{drivers.map((trace, index) => <span key={trace.driver_acronym}><i style={{ backgroundColor: colors[index] }} />{trace.driver_acronym}<small>{trace.samples.length} positions</small></span>)}</div>
     <div className="circuit-readouts" aria-live="polite">{drivers.map((trace, index) => {
       const sample = selected[index];
@@ -324,6 +351,7 @@ export function ComparisonWorkspace() {
   const [lapOptionsError, setLapOptionsError] = useState("");
   const [comparison, setComparison] = useState<Comparison | null>(null);
   const [targetElapsed, setTargetElapsed] = useState<number | null>(null);
+  const [circuitTargetElapsed, setCircuitTargetElapsed] = useState<number | null>(null);
   const [state, setState] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [error, setError] = useState<{ message: string; code?: string; retry?: string } | null>(null);
   const compareAbort = useRef<AbortController | null>(null);
@@ -341,6 +369,7 @@ export function ComparisonWorkspace() {
     compareAbort.current = null;
     setComparison(null);
     setTargetElapsed(null);
+    setCircuitTargetElapsed(null);
     setError(null);
     setState("idle");
   }, []);
@@ -480,6 +509,7 @@ export function ComparisonWorkspace() {
     event.preventDefault();
     setComparison(null);
     setTargetElapsed(null);
+    setCircuitTargetElapsed(null);
     setError(null);
     setState("loading");
     const query = new URLSearchParams({ session_key: sessionKey, driver_a: driverA, driver_b: driverB });
@@ -596,7 +626,7 @@ export function ComparisonWorkspace() {
           </div>
         </section>
         <section className="chart-panel"><div className="panel-heading"><div><span className="field-label">TELEMETRY OVERLAY</span><h2>Speed trace</h2></div><span className="unit-label">KM/H</span></div><div className="chart-legend"><span><i className="legend-lime" />{comparison.driver_a.acronym} <small>{comparison.driver_a.telemetry.length} samples</small></span><span><i className="legend-blue" />{comparison.driver_b.acronym} <small>{comparison.driver_b.telemetry.length} samples</small></span></div><SpeedChart comparison={comparison} targetElapsed={targetElapsed} onTargetElapsedChange={setTargetElapsed} /><p className="chart-note">Horizontal axis is elapsed time from the first returned sample in each trace. Equal elapsed times do not indicate equal track positions.</p></section>
-        <CircuitPositionGraph comparison={comparison} targetElapsed={targetElapsed} />
+        <CircuitPositionGraph comparison={comparison} targetElapsed={circuitTargetElapsed} onTargetElapsedChange={setCircuitTargetElapsed} />
         <div className="disclosure"><span>DATA QUALIFICATION</span><p>These are selected candidate laps under TRACE’s documented timed, complete-sector, non-pit-out policy. OpenF1 does not establish official lap validity or personal-best status. Distance-aligned speed comparison is unavailable; the circuit-position view uses approximate recorded X/Y paths with unknown units.</p><small>Response assembled {new Date(comparison.provenance.fetched_at).toLocaleString()} · OpenF1 does not provide source freshness.</small></div>
       </div>}
     </section>
