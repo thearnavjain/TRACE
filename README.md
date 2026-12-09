@@ -1,216 +1,270 @@
 # TRACE — Telemetry & Race Analysis for Competitive Engineering
 
-Explore recorded Formula 1 sessions through driver comparisons, candidate-lap timing, and interactive telemetry. TRACE presents the data with plain-language context and clear limits on what it can establish.
+**Compare recorded Formula 1 laps through timing, telemetry and estimated-distance views.**
 
-**[Open the live TRACE demo](https://trace-seven-rho.vercel.app/)** · [View the source on GitHub](https://github.com/thearnavjain/TRACE) · [API health](https://trace-0krh.onrender.com/api/health)
+[Open the live TRACE application](https://trace-seven-rho.vercel.app/) · [Check backend health](https://trace-0krh.onrender.com/api/health) · [Browse the source](https://github.com/thearnavjain/TRACE)
 
-[![Next.js 15](https://img.shields.io/badge/Next.js-15-black?logo=next.js&logoColor=white)](https://nextjs.org/docs) [![React 19](https://img.shields.io/badge/React-19-149eca?logo=react&logoColor=white)](https://react.dev/) [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/docs/) [![FastAPI](https://img.shields.io/badge/FastAPI-Python-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![Next.js 15](https://img.shields.io/badge/Next.js-15-black?logo=next.js&logoColor=white)](https://nextjs.org/docs) [![React 19](https://img.shields.io/badge/React-19-149eca?logo=react&logoColor=white)](https://react.dev/) [![TypeScript 5](https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/docs/) [![FastAPI](https://img.shields.io/badge/FastAPI-Python-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+
+TRACE helps F1 fans and engineers explore recorded session data: choose an event, session, two drivers and their laps, then compare lap timing and telemetry from three distinct perspectives.
 
 ## Screenshots
 
-The following genuine captures show TRACE’s session workflow and comparison analysis.
+These genuine application captures show the dashboard and the core comparison workflow.
 
-![TRACE hero and historical session selection dashboard](docs/screenshots/dashboard.png)
+![TRACE dashboard introduction](docs/screenshots/dashboard.png)
 
-*Dashboard header and comparison introduction.*
+*The TRACE wordmark and historical-comparison introduction.*
 
-![TRACE candidate lap comparison for VER and ALO at the 2023 Monaco Grand Prix](docs/screenshots/driver-comparison.png)
+![VER and ALO candidate-lap comparison at 2023 Monaco qualifying](docs/screenshots/driver-comparison.png)
 
-*Recorded lap and sector times, telemetry summaries, and the lap-time explanation.*
+*Recorded candidate laps, sector times, telemetry summaries and the lap-time explanation.*
 
-![TRACE speed trace and elapsed-time sample inspector](docs/screenshots/telemetry-trace.png)
+![Elapsed-time speed graph and nearest-sample inspector](docs/screenshots/telemetry-trace.png)
 
-*Speed traces with the slider and nearest timestamped samples for each driver.*
+*The velocity-time view, its scrubber and the returned telemetry samples nearest the selected elapsed time.*
 
-![TRACE comparison insights for the selected candidate laps](docs/screenshots/comparison-insights.png)
+![Plain-English lap-time and speed-gap insights](docs/screenshots/comparison-insights.png)
 
-*Plain-language lap-time and elapsed-time speed-gap insights.*
+*Evidence behind the lap-time delta and an elapsed-time speed-gap observation.*
 
-## What is TRACE?
+> **Capture note:** These screenshots predate the Circuit Position and DAT panels. They still show the dashboard, driver cards, velocity-time inspector and insights, but not the complete current workspace. A refreshed gallery should add a full comparison view showing all three panels and a closer view of the DAT graph.
 
-TRACE means **Telemetry & Race Analysis for Competitive Engineering**. It is a historical Formula 1 telemetry analysis and driver-comparison application that makes recorded session data easier to explore. TRACE combines lap timing, telemetry visualisation, and concise explanations to help F1 fans and developers understand the returned data without overstating what it proves.
+## What TRACE does
+
+TRACE turns recorded Formula 1 session data into an explorable driver comparison. Its workflow is:
+
+1. Choose a season and an event returned by OpenF1.
+2. Choose a session within that event.
+3. Select two drivers who participated in that session.
+4. Use automatic candidate laps or choose eligible laps individually.
+5. Compare timing and inspect the telemetry views.
+
+The goal is to make the data easier to inspect and explain while keeping the limits of each comparison visible.
 
 ## Features
 
-- Discover historical events and sessions by year using provider-returned metadata, then choose participating drivers.
-- Compare automatic candidate laps or select eligible lap numbers manually.
-- View recorded lap times, sector times when available, and the signed lap-time difference.
-- Explore each driver's speed trace against elapsed time and inspect nearby timestamped telemetry samples.
-- View a circuit-position graph reconstructed from the two selected laps' OpenF1 location samples; the existing elapsed-time scrubber updates both recorded-position markers.
-- Compare speed against **estimated distance from lap start**, with a separate distance scrubber, shared-coverage display, and Driver B-minus-Driver A speed readout.
-- Inspect available speed, throttle, brake, gear, and RPM values, with missing readings shown as unavailable.
-- Read plain-language explanations of the lap-time difference and the largest observed nearby speed difference.
-- See loading, empty, unavailable-data, provider-error, and rate-limit states where applicable.
+### Lap and driver comparison
 
-TRACE's candidate-lap rules do not verify official lap validity or personal-best status. The velocity chart uses elapsed time, not circuit distance; similar elapsed times do not mean the cars were at the same track position. The position graph draws the approximate recorded X/Y paths supplied by OpenF1, not an official circuit outline. Coordinate units and lateral tyre placement are unavailable. Position markers use the nearest sample within a bounded time tolerance, and gaps in the recorded path are left disconnected. DAT estimates distance by integrating speed; it is not independently verified physical distance or exact circuit-position alignment.
+- Discover meetings and sessions from provider metadata; session keys keep sessions distinct even when they share a venue.
+- Select participating drivers and see available lap numbers, times and sectors.
+- Keep automatic candidate selection or choose a selectable lap for each driver.
+- Compare recorded lap and sector times. The signed lap-time delta is **Driver B minus Driver A**: a negative value means Driver B's selected recorded lap is shorter.
+- Review concise explanations based on the selected response data.
 
-## Live deployment and architecture
+These are candidate laps under TRACE's timing and pit-out eligibility rules. OpenF1 does not establish official lap validity or personal-best status.
 
-The public application uses separate frontend and backend services. The browser loads the Next.js application from Vercel, which calls the FastAPI service on Render using `NEXT_PUBLIC_API_URL`. FastAPI makes paced historical requests to OpenF1 and returns normalized data. Render's `FRONTEND_ORIGIN` setting allows the deployed frontend origin through CORS.
+### Velocity versus elapsed time
+
+The velocity-time graph plots both drivers' recorded speed in km/h against elapsed time from the first returned car-data sample in each driver's trace. Its slider and sample inspector are independent of the other graph controls. At a selected time, TRACE shows each driver's nearest returned sample and the available timestamp, speed, throttle, brake, gear and RPM fields.
+
+Elapsed-time offsets are not circuit positions or synchronized wall-clock times. The inspector reports the samples it actually selected and does not fill missing readings with invented values.
+
+### Circuit Position
+
+This view reconstructs paths from OpenF1's recorded location samples. The two traces share a display coordinate space and uniform scale; the underlying X/Y units are unknown. An independent elapsed-time slider moves both drivers' markers and shows their nearest available location samples.
+
+Markers require a sample within 0.20 seconds of the selected offset. Path gaps greater than 0.50 seconds are drawn as breaks. The view is an approximate visualization of recorded coordinates, not an official circuit map, measured track distance, exact tyre position or proof that the drivers were at the same physical point.
+
+### Estimated Distance-Aligned Telemetry (DAT)
+
+DAT plots speed against an **estimated distance from the provider-reported lap start**. TRACE converts speed from km/h to m/s and integrates consecutive readings with the trapezoidal rule. It aligns the two speed traces on a shared 25-metre reporting grid and provides an independent distance scrubber, two speed readouts and the **Driver B minus Driver A** speed difference.
+
+The shared range uses only distance supported by valid bracketing samples from both drivers. Speed between those samples is linearly interpolated; TRACE does not extrapolate beyond them or bridge unsupported gaps. A gap over 0.50 seconds, invalid speed, ambiguous duplicate timestamp or other unusable interval breaks continuity. Later samples whose cumulative distance from lap start is unknown are not concatenated to the anchored trace. Initial and final boundary estimates use the nearest recorded speed only for intervals no longer than 0.50 seconds, are reported separately and do not create synthetic plotted samples.
+
+DAT reports available, partial or unavailable coverage. The grid spacing is an interpolation/reporting interval, not the measurement resolution. The result is **estimated distance**, not independently verified physical circuit distance; equal estimated distances do not guarantee the same circuit position or racing line.
+
+### Independent controls and unavailable states
+
+The velocity-time, Circuit Position and DAT visualizations each have their own slider. Moving one does not move the selected value in the other two. Missing location or distance data is shown as unavailable or partial; a failure in optional visualization data does not replace the existing lap-time and velocity comparison with fabricated values.
+
+## Architecture
+
+The browser uses the Next.js comparison workspace to request metadata and a comparison from FastAPI. The backend's OpenF1 adapter validates and normalizes provider records. Comparison orchestration selects the requested candidate laps, processes the original car-data samples and builds the typed response. Circuit-position reconstruction and DAT are optional processing paths; DAT reuses the car-data already fetched for the comparison.
 
 ```mermaid
 flowchart LR
-  U[Browser] --> V[Vercel: Next.js and TypeScript]
-  V -->|NEXT_PUBLIC_API_URL / JSON API| R[Render: FastAPI]
-  R -->|Historical REST requests| O[OpenF1]
-  O -->|Sessions, drivers, laps, car and location data| R
-  R -->|Normalized comparison response| V
+  U[Browser and three graph controls] --> N[Next.js App Router workspace]
+  N -->|sessions, drivers, laps, compare| F[FastAPI routes]
+  F --> A[OpenF1 historical adapter]
+  A -->|validated REST requests| O[OpenF1]
+  O -->|metadata, lap timing, car data, location| A
+  A --> C[Comparison orchestration]
+  C --> L[Lap selection and timing]
+  C --> V[Velocity telemetry and insights]
+  C --> P[Circuit-position processing]
+  C --> D[Distance integration and alignment]
+  L --> R[Typed comparison response]
+  V --> R
+  P --> R
+  D --> R
+  R --> N
 ```
-
-- **Live frontend:** [trace-seven-rho.vercel.app](https://trace-seven-rho.vercel.app/)
-- **Backend API:** [trace-0krh.onrender.com](https://trace-0krh.onrender.com)
-- **API health check:** [GET /api/health](https://trace-0krh.onrender.com/api/health)
-- **API reference:** [FastAPI interactive docs](https://trace-0krh.onrender.com/docs)
-
-The health endpoint checks that the API process responds; it does not contact OpenF1 or guarantee that every provider request will succeed. The Render backend currently uses the Free plan and may spin down after inactivity, so its first request after a quiet period can take time to wake.
-
-## Tech stack
-
-- **Frontend:** Next.js 15 App Router, React 19, TypeScript, and responsive CSS.
-- **Backend:** Python, FastAPI, Pydantic response models, and Uvicorn.
-- **Provider requests:** HTTPX client for OpenF1's historical REST API.
-- **Data processing:** pandas and NumPy are dependencies used by the retained FastF1 adapter and related data tooling.
-- **Additional adapter:** FastF1 remains available for separate historical diagnostics; it is not the source used by the current comparison endpoints, and its upstream archive-access issue remains unresolved.
-
-The dependency declarations are in [`frontend/package.json`](frontend/package.json) and [`backend/requirements.txt`](backend/requirements.txt).
 
 ### Repository layout
 
-```text
+~~~text
 TRACE/
-├── backend/       FastAPI app, provider adapters, scripts, and tests
-├── frontend/      Next.js App Router application and static assets
-├── docs/          Data-validation record and genuine screenshots
-├── data/cache/    Ignored local FastF1 cache
-├── .env.example   Local configuration variable names and examples
+├── backend/
+│   ├── app/api/                 FastAPI discovery and comparison routes
+│   ├── app/services/            OpenF1, selection, insight and graph processing
+│   ├── scripts/                 Opt-in provider validation tools
+│   └── tests/                   Offline backend tests
+├── frontend/
+│   ├── src/app/                 Next.js App Router
+│   ├── src/components/          Comparison workspace and visualizations
+│   └── src/lib/                 Frontend API response types
+├── docs/
+│   ├── data-validation.md       Provider findings and DAT methodology
+│   └── screenshots/             Genuine application captures
+├── data/cache/                  Ignored FastF1 diagnostic cache
+├── .env.example                 Safe local configuration examples
 └── README.md
-```
+~~~
+
+## API reference
+
+The deployed API is at [trace-0krh.onrender.com](https://trace-0krh.onrender.com); its interactive schema is available at [/docs](https://trace-0krh.onrender.com/docs).
+
+| Method and route | Purpose and parameters | Response |
+| --- | --- | --- |
+| GET **/api/health** | Lightweight process health check; no OpenF1 request. | Service status. |
+| GET **/api/sessions?year=2024** | Discover meetings and nested sessions for a year. | Year, source and meetings with stable meeting/session keys and display metadata. |
+| GET **/api/drivers?session_key=9586** | List drivers returned for the selected session. | Session key and driver identifiers, numbers, names and teams where available. |
+| GET **/api/laps?session_key=9586&driver_a=VER&driver_b=NOR** | Retrieve timing-only candidate-lap options for the selected session and drivers. | Selection policy, validity note, lap/sector times, pit-out indicator and selectability. Does not fetch telemetry. |
+| GET **/api/compare?session_key=9586&driver_a=VER&driver_b=NOR** | Compare two drivers in a session. Add optional **lap_a** and **lap_b** positive lap numbers for manual selection. | Session, driver and lap summaries, signed delta, timestamped telemetry, insights, circuit position and optional **estimated_distance_comparison**. |
+
+The comparison route prefers **session_key**. For compatibility, it also accepts **year**, **event** and **session** together when no session key is provided. The event/session combination must resolve unambiguously. A known example with explicit lap choices is:
+
+~~~http
+GET https://trace-0krh.onrender.com/api/compare?session_key=9586&driver_a=VER&driver_b=NOR&lap_a=11&lap_b=11
+~~~
+
+Invalid query parameters and unavailable or ambiguous lap choices return client errors. Missing sessions, drivers or laps return not-found errors. Provider rate limits are returned as HTTP 429 with Retry-After when supplied; provider access, transport and invalid-response failures are surfaced as gateway errors rather than successful empty comparisons. The health response only confirms that FastAPI responds; it does not confirm that OpenF1 is available.
+
+## Technology
+
+| Area | Implementation |
+| --- | --- |
+| Frontend | Next.js 15 App Router, React 19, TypeScript 5, responsive CSS and hand-built SVG visualizations. |
+| Backend | Python, FastAPI, Pydantic response schemas and Uvicorn. |
+| Active historical provider | OpenF1 REST API, accessed through a typed, validating HTTPX adapter. |
+| Optional historical diagnostics | FastF1, with pandas and NumPy for its separate validation tooling. FastF1 is not used by the current comparison endpoints. |
+| Tests and tooling | pytest, HTTPX, ESLint and TypeScript compiler. |
+
+The graphs are rendered with the application's SVG and CSS; the frontend does not depend on a charting library. Runtime and development dependencies are declared in **frontend/package.json** and **backend/requirements.txt**. There is no database or application cache in the current comparison workflow. FastF1's local diagnostic cache is ignored under **data/cache/**.
 
 ## Run locally
 
-Prerequisites: Python 3.10 or newer and Node.js 20.9 or newer. Start the backend and frontend in separate terminals. These instructions use the repository root as the starting directory.
+Prerequisites: Git, Python 3.10 or newer, and Node.js 20 or newer (recommended for the Next.js 15 toolchain). Install dependencies from their respective project directories. The backend and frontend run in separate terminals.
 
 ### Windows PowerShell
 
 **Terminal 1 — backend**
 
-```powershell
-cd D:\TRACE\backend
+~~~powershell
+Set-Location D:/TRACE/backend
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1
+& "$PWD/.venv/Scripts/Activate.ps1"
 python -m pip install -r requirements.txt
 $env:FRONTEND_ORIGIN = "http://localhost:3000"
 python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
-```
+~~~
 
 **Terminal 2 — frontend**
 
-```powershell
-cd D:\TRACE\frontend
+~~~powershell
+Set-Location D:/TRACE/frontend
 npm ci
 $env:NEXT_PUBLIC_API_URL = "http://127.0.0.1:8000"
 npm run dev
-```
+~~~
 
-Open [http://localhost:3000](http://localhost:3000). The backend health endpoint is [http://127.0.0.1:8000/api/health](http://127.0.0.1:8000/api/health), and local API documentation is at [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs).
+Open [http://localhost:3000](http://localhost:3000). Check the backend at [http://127.0.0.1:8000/api/health](http://127.0.0.1:8000/api/health); browse its local API schema at [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs).
 
 ### macOS and Linux
 
-Open two terminals from the repository checkout.
+Create the virtual environment and start the backend in one terminal:
 
-**Terminal 1 — backend**
-
-```bash
+~~~bash
 cd /path/to/TRACE/backend
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 export FRONTEND_ORIGIN="http://localhost:3000"
 python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
-```
+~~~
 
-**Terminal 2 — frontend**
+Install and start the frontend in another terminal:
 
-```bash
+~~~bash
 cd /path/to/TRACE/frontend
 npm ci
 export NEXT_PUBLIC_API_URL="http://127.0.0.1:8000"
 npm run dev
-```
+~~~
 
-Then open [http://localhost:3000](http://localhost:3000). The local values above are development settings; use the deployed origins only in the corresponding hosting settings.
+The root **.env.example** documents the variable names and safe local examples; it is a template and is not automatically loaded by either development server. PowerShell and shell commands above set the values for their current terminal processes.
 
 ## Configuration
 
-| Variable | Used by | Purpose | Example |
+| Variable | Service | Purpose | Example |
 | --- | --- | --- | --- |
-| `NEXT_PUBLIC_API_URL` | Next.js frontend | Base URL used by browser requests to the FastAPI service. This value is public and is not a secret. | Local: `http://127.0.0.1:8000` · Production: `https://trace-0krh.onrender.com` |
-| `FRONTEND_ORIGIN` | FastAPI backend | One frontend origin permitted by CORS. Supply scheme and hostname only; do not include a path or trailing slash. | Local: `http://localhost:3000` · Production: `https://trace-seven-rho.vercel.app` |
+| **NEXT_PUBLIC_API_URL** | Next.js frontend | Public base URL used by browser requests to FastAPI. It is part of the browser bundle and is not a secret. | Local: **http://127.0.0.1:8000** · Production: **https://trace-0krh.onrender.com** |
+| **FRONTEND_ORIGIN** | FastAPI backend | One allowed frontend CORS origin, with scheme and hostname only. | Local: **http://localhost:3000** · Production: **https://trace-seven-rho.vercel.app** |
 
-The backend allows `http://localhost:3000` and `http://127.0.0.1:3000` for local development without requiring `FRONTEND_ORIGIN`. A deployed origin must use HTTPS. Keep environment-specific values in the hosting dashboard or an ignored local environment file; do not commit `.env` files or credentials.
+For local development, the backend already allows localhost and 127.0.0.1 on port 3000. In deployment, set the exact HTTPS frontend origin in Render and the backend base URL in Vercel. Do not put credentials or private values in frontend variables.
 
-## Testing and validation
+## Deployment
 
-Run the backend tests from `backend` and frontend checks from `frontend`:
+TRACE is deployed as two services:
 
-```powershell
-# Backend
-cd D:\TRACE\backend
-.\.venv\Scripts\python.exe -m pytest -q
+- **Frontend:** [Vercel application](https://trace-seven-rho.vercel.app/), with the project root set to **frontend**.
+- **Backend:** [Render API](https://trace-0krh.onrender.com), with the service root set to **backend**. The service uses **pip install -r requirements.txt** to build and **uvicorn app.main:app --host 0.0.0.0 --port $PORT** to start; its health-check route is **/api/health**.
 
-# Frontend
-cd D:\TRACE\frontend
-npm run lint
-npm run typecheck
-npm run build
-```
-
-Backend tests use mocked provider responses and offline fixtures; they do not establish current OpenF1 availability. The frontend has lint, typecheck, and production-build scripts, but no configured automated browser-interaction test suite. A live OpenF1 probe is separate and opt-in; see [`docs/data-validation.md`](docs/data-validation.md) for its command and recorded findings.
+The Vercel frontend uses **NEXT_PUBLIC_API_URL=https://trace-0krh.onrender.com**. Render's **FRONTEND_ORIGIN** should match the frontend's HTTPS origin exactly. The dashboard configuration is maintained by the hosting services; this repository does not include a render.yaml or vercel.json deployment manifest. The current Render plan is not recorded in the repository, so this README makes no plan-specific cold-start claim.
 
 ## Data methodology and limitations
 
-The comparison workflow uses OpenF1's historical `/meetings`, `/sessions`, `/drivers`, `/laps`, `/car_data`, and `/location` endpoints. It resolves event and session options from returned provider metadata and uses stable session keys for later requests. The app handles provider errors and rate limits; historical access, response completeness, and availability remain subject to OpenF1's service and terms. The two location requests add paced provider calls to each comparison and can leave the position panel unavailable without invalidating the lap-time or velocity results.
+- **Candidate laps:** Automatic selection chooses the fastest returned lap with a finite total time, finite values for all three sectors and explicit **is_pit_out_lap=false**. Manual selection applies the same timing and pit-out requirements and also requires a unique lap number and timezone-aware start timestamp. These rules determine TRACE eligibility only; they do not establish official lap validity, a clean lap or personal-best status.
+- **Lap-time delta:** Always Driver B minus Driver A. Negative means B's recorded candidate lap time is shorter; positive means A's is shorter; zero means equal.
+- **Velocity-time comparison:** Each driver's elapsed-time origin is that driver's first returned car-data timestamp. Selected readings are nearest returned samples; the speed-gap insight is limited to the shared elapsed-time range and a 0.150-second maximum separation. It is a heuristic, not a same-position comparison or causal explanation.
+- **Circuit Position:** Approximate OpenF1 X/Y points are shown in one display coordinate space. Their physical units are unknown. Position is sampled within 0.20 seconds, and path gaps greater than 0.50 seconds remain disconnected. The graph is neither an official circuit map nor a calibrated distance source.
+- **DAT:** Trapezoidal integration uses recorded speed and timestamps, with the provider-reported lap start as estimated distance zero. Boundary estimates are limited to 0.50 seconds and reported separately. The 25-metre grid is a reporting interval; speeds are interpolated only between valid brackets and never extrapolated. Invalid intervals split coverage; later segments with unknown lap-start offset are not joined. Physical distance has no independent validation.
+- **Provider behavior:** The OpenF1 client uses a 20-second request timeout (5 seconds to connect), spaces requests by at least 2.1 seconds and performs at most one bounded 429 retry when Retry-After can be respected. A comparison fetches location data for both drivers; location failure can leave that panel unavailable while timing and velocity data remain usable. DAT reuses the fetched car data and adds no provider request. No application cache or database is configured.
+- **Freshness and availability:** OpenF1 does not provide source-freshness metadata in the comparison response. The displayed retrieval time is when TRACE assembled the response, not when each provider measurement was taken. Provider access, sampling density, incomplete records and rate limits can make data unavailable or partial.
+- **FastF1 diagnostic status:** FastF1 is a separate diagnostic adapter, not the source used by the app's comparison API. The recorded FastF1 3.8.3 probe received HTTP 401 from Formula 1's primary archived session feed and HTTP 404 from the FastF1 mirror; no session timing or telemetry was retrieved. This access issue has not been reverified. Details are in the [data-validation record](docs/data-validation.md).
+- **Redistribution:** OpenF1 supplies the historical data; TRACE does not assess or guarantee downstream redistribution rights. Review the provider's current terms before redistributing data.
 
-TRACE's automatic candidate policy selects the shortest returned lap that has a finite lap time, finite times for all three sectors, and an explicit `is_pit_out_lap=false`. Manual options follow those eligibility checks and additionally require an unambiguous lap number and a timezone-aware start timestamp so the requested lap can be retrieved. These are application selection rules, not official validity checks. OpenF1 does not provide sufficient evidence for TRACE to label a candidate officially valid, clean, or a personal best.
+See **docs/data-validation.md** for captured provider evidence, DAT examples from Monza and Silverstone, offline test coverage and remaining uncertainties.
 
-The signed lap-time delta is **Driver B minus Driver A**. A negative value means Driver B's selected recorded lap is shorter; a positive value means Driver A's is shorter; zero means their recorded times are equal.
+## Testing
 
-Telemetry samples retain provider timestamps. Each trace's elapsed-time origin is its own first returned sample. The velocity-time chart and its nearest-sample speed-gap insight use elapsed time only, with a 0.150-second separation threshold; they do not align readings by sample row or circuit position. A separate DAT panel integrates each driver's recorded speed using the trapezoidal rule from that lap's provider-reported start time. It allows only boundary extensions of at most 0.50 seconds, splits at invalid or ambiguous samples and gaps over 0.50 seconds, and aligns speeds on a shared 25-metre reporting grid only where both traces have valid bracketing samples. It does not extrapolate or assign later segments an unknown cumulative offset. The grid is an interpolation interval, not measurement resolution. The resulting coordinate is estimated distance from lap start: there is no independent physical-distance calibration, so equal estimated distances do not prove equal circuit positions. Neither elapsed-time nor estimated-distance differences identify a specific corner or establish why a speed or lap-time difference occurred. The velocity-time and circuit-position scrubbers remain independent of the DAT distance scrubber.
+These are the commands configured in the repository. Backend tests use mocked provider responses and offline fixtures; they do not depend on live OpenF1. This project does not include an automated browser-interaction suite.
 
-OpenF1 does not provide source-freshness information in the comparison response. The UI reports retrieval time, but that is not the provider's measurement timestamp. Detailed live and offline evidence, including the known 2024 British GP qualifying example and the location-path validation, is preserved in the [data-validation record](docs/data-validation.md).
+~~~powershell
+# Backend — run from D:/TRACE/backend after creating and activating .venv
+python -m pytest -q
+python -m compileall -q app scripts tests
 
-## Deployment guide
-
-The existing deployment is already configured; these notes describe its current arrangement.
-
-### Vercel frontend
-
-- Repository: [`thearnavjain/TRACE`](https://github.com/thearnavjain/TRACE)
-- Project root: `frontend`
-- Framework: Next.js; the project uses its normal Next.js build configuration.
-- Production environment variable: `NEXT_PUBLIC_API_URL=https://trace-0krh.onrender.com` (also configured for Preview).
-
-### Render backend
-
-- Repository: [`thearnavjain/TRACE`](https://github.com/thearnavjain/TRACE)
-- Service root: `backend`
-- Build command: `pip install -r requirements.txt`
-- Start command: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
-- Health check path: `/api/health`
-- Environment variable: `FRONTEND_ORIGIN=https://trace-seven-rho.vercel.app`
-
-No API key is configured or required by the current OpenF1 adapter. Do not add credentials to the repository. The free Render instance may sleep while idle; API health and provider-data availability are separate checks.
+# Frontend — run from D:/TRACE/frontend
+npm run lint
+npm run typecheck
+npm run build
+~~~
 
 ## Project status and possible next steps
 
-TRACE is publicly accessible at the live demo link above. Its current workflow supports historical session discovery and candidate-lap comparisons with timestamped telemetry. Official lap validity and circuit-distance alignment remain unresolved limitations.
+The public application supports historical session discovery, two-driver lap comparisons and all three visualization perspectives described above. The response and UI keep validity, timing and distance qualifications visible.
 
-Possible future work, not implemented in the current app:
+Potential future work, not implemented:
 
-- Seek an independent reference to assess the physical accuracy of the estimated-distance coordinate.
+- Find an independent reference to assess the physical accuracy of the estimated-distance coordinate.
 - Explore cumulative time-delta analysis with explicit alignment assumptions.
-- Expand historical insights only where the source data supports them.
+- Add further comparisons only where provider data and validation support them.
 
 ## Acknowledgements
 
-TRACE uses [OpenF1](https://openf1.org/docs/) for historical Formula 1 data and builds on [Next.js](https://nextjs.org/docs), [React](https://react.dev/), [TypeScript](https://www.typescriptlang.org/docs/), [FastAPI](https://fastapi.tiangolo.com/), [Uvicorn](https://www.uvicorn.org/), [HTTPX](https://www.python-httpx.org/), and [FastF1](https://docs.fastf1.dev/). TRACE is an independent project and is not affiliated with Formula 1, the FIA, or any team.
+TRACE uses [OpenF1](https://openf1.org/docs/) for historical Formula 1 data. The project also uses [Next.js](https://nextjs.org/docs), [React](https://react.dev/), [TypeScript](https://www.typescriptlang.org/docs/), [FastAPI](https://fastapi.tiangolo.com/), [Uvicorn](https://www.uvicorn.org/), [HTTPX](https://www.python-httpx.org/), [Pydantic](https://docs.pydantic.dev/), [FastF1](https://docs.fastf1.dev/), [pandas](https://pandas.pydata.org/docs/) and [NumPy](https://numpy.org/doc/stable/).
+
+TRACE is an independent project. It is not affiliated with or endorsed by Formula 1, the FIA or any racing team.
