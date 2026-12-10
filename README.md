@@ -253,15 +253,16 @@ npm run typecheck
 npm run build
 ~~~
 
-## Project status and possible next steps
+## Project status
 
-The public application supports historical session discovery, two-driver lap comparisons and all three visualization perspectives described above. The response and UI keep validity, timing and distance qualifications visible.
+**Status: Complete — TRACE v1.0.0 has been released.** Development is concluded, and this release represents the final accepted project version.
 
-Potential future work, not implemented:
+- **Release:** [TRACE v1.0.0 — Project Complete](https://github.com/thearnavjain/TRACE/releases/tag/v1.0.0)
+- **Tag:** `v1.0.0` (annotated; targets the final commit).
+- **Final commit:** [`b53d3c0cc6593e669d5a306d2cd01867632a5e81`](https://github.com/thearnavjain/TRACE/commit/b53d3c0cc6593e669d5a306d2cd01867632a5e81).
+- **Repository state at release:** Local `main` matched `origin/main`, and the working tree was clean.
 
-- Find an independent reference to assess the physical accuracy of the estimated-distance coordinate.
-- Explore cumulative time-delta analysis with explicit alignment assumptions.
-- Add further comparisons only where provider data and validation support them.
+No further feature development is planned.
 
 ## Acknowledgements
 
